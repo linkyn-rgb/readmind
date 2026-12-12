@@ -1,17 +1,16 @@
 """图书相关 Schema（第 2 步）：新增 / 部分更新 / 列表出参 / 简版出参。
 
 四个类各司其职：
-    bookcreate   POST /books 的请求体（title/author 必填）
+    bookcreate   POST /books 的请求体（title/author 必填，分类来源传 id 列表）
     bookupdate   PATCH 用，全字段可选（接口还没写）
-    bookout      列表项 / 详情出参
+    bookout      列表项 / 详情出参（嵌套 categories / sources / tags）
     book_brief   被借阅、书架、阅读日志复用的「简版书」：只有 id/title/author/cover
     listbook     分页包装 {items, total}
-
-当前是第 2 步的切片：只含 books 表本身的字段。
-categories / sources / tags（第 3、4 步）、rating（第 8 步）、status（第 6 步借阅）
-这些跨表字段在对应模块并入时再补回来（补的代码以完整工程为准）。
 """
 from pydantic import BaseModel,ConfigDict,Field
+from app.Schemas.categoryout import Categoryout
+from app.Schemas.sources import Sources
+from app.Schemas.tags import tagsout
 
 
 # 模型类（models）管「怎么存库」，Schema 管「接口收什么、返回什么」
@@ -29,6 +28,27 @@ class bookout(BaseModel):
     author:str                                 # 作者
     isbn:str | None=None                       # ISBN；可能没有
     desc:str | None=None                       # 简介
+    categories:list[Categoryout] | None=None   # 嵌套题材（树节点，自带 children）
+    sources:list[Sources] | None=None          # 嵌套来源
+    tags:list[tagsout] | None=None             # 嵌套标签
+    # 第 8 步新增：平均评分。库里不存，由详情路由从 reviews 表现算后填；
+    # 没评价过的书是 None。列表接口不填，保持 None。
+    rating:float | None=None
+
+    # ── 第 9 步（接前端）新增：书的当前借阅状态 ────────────────────────────
+    # 派生字段：books 表没有这一列，值是接口层查 borrows 表算出来的。
+    #   'ok'  = 在架（没有任何未归还的借阅记录）
+    #   'out' = 借走了（有人借着还没还；逾期未还也算 out —— 书在读者手里，不在架上）
+    #
+    # 为什么默认 None 而不是 'ok'：
+    #   读 ORM 对象时对象上根本没有 status 这个属性，Pydantic 只能落默认值。
+    #   如果默认成 'ok'，「忘了赋值」和「确实在架」就分不出来了。
+    #   留 None = 接口没填，前端按「未知」处理，问题能暴露出来。
+    #
+    # 谁负责填：book.py 的 list_book / get_book / create_book 三个路由。
+    #   列表和详情用 _borrowed_book_ids() 一次查集合再逐本打标；
+    #   新建的书必然没有借阅记录，直接 'ok'。
+    status:str | None=None
 
 class bookcreate(BaseModel):
     """新增图书（请求）。"""
@@ -37,7 +57,8 @@ class bookcreate(BaseModel):
     author: str = Field(min_length=1,max_length=200)  # 作者，必填
     isbn:str | None=None                              # ISBN，可不传
     desc:str | None=None                              # 简介，可不传
-
+    category_ids:list[int]=Field(default_factory=list)   # 传 id 列表；服务端查成 Category 对象再 append 到关系里
+    source_ids:list[int]=Field(default_factory=list)     # 来源 id 列表；服务端查成 Source 对象再挂关系
 class listbook(BaseModel):
     """分页包装：items = 这一页的数据，total = 总数（前端算「共几页」用）。"""
     items:list[bookout]   # 这一页的书

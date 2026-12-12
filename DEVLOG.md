@@ -2,6 +2,16 @@
 
 按施工顺序记录每个模块的收尾状态。设计文档负责「要做成什么样」，这里只记「已经做到哪」。最新在上。
 
+## 2026-12-13 · 第 3、5、6 步：分类与来源 / 书架 / 借阅并入
+
+- 距上次并入隔了三周：这段时间主要在打磨**书架和借阅的状态分流与增删改查**。书架一行身兼三职（在不在书架 / 试读凭证 / 阅读进度），借阅要按 `due_at`、`returned_at` 现算「借阅中 / 逾期 / 已还」，续借上限 3 次、逾期 12 小时内仍可续、还书要回写书架——状态判断和增删改查互相牵制，改到能跑通才一起并入。
+- 分类与来源：`GET /categories`（自关联树）、`GET /sources`
+- 书架：`GET /user/books`（四区过滤）、`POST /user/books/{id}`、`DELETE /user/books/{id}`
+- 借阅：`GET /borrows/`、`POST /borrows/`（同一事务里加进书架）、`POST /borrows/{id}/renew`、`POST /borrows/{id}/return`
+- 图书补齐：出参嵌 categories / sources / tags，列表支持 `category_id` / `source_id` 筛选，详情补 `rating`，列表与详情补派生 `status`；`/books/ranking` 接上 Redis 借阅榜
+- 顺带并入 `core/redis.py` 的口味档案接口（`taste_tags`，7 天 TTL）：借书、还书后清缓存，给后面的 AI 推荐用
+- 暂未并入：标签接口、正文（章节）、评价、搜索热词与 AI 推荐、统计
+
 ## 2026-12-02 · 数据层：12 张表的模型并入
 
 - 新增 7 个模型：`Category`（自关联树）、`Sources`、`Tags`、`Shelf`（`user_book` / `Readinglogs`）、`BorrowRecord`、`Chapter`、`Review`

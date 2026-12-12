@@ -16,6 +16,7 @@ API 依据：本机安装的 redis-py 8.1.0，用 `inspect.signature` 逐条核�
     登出黑名单  blacklist:<jti>     值 1，TTL = token 剩余秒数
     热搜        search:hot          有序集合
     借阅榜      book:borrow_rank    有序集合
+    口味档案    user:<id>:taste_tags  集合，TTL 7 天（10.2）
 """
 from __future__ import annotations
 
@@ -125,3 +126,48 @@ def top_borrow_rank(n: int = 20) -> list[tuple[int, float]]:
     """
     rows = get_redis().zrange(BORROW_RANK_KEY, 0, n - 1, desc=True, withscores=True)
     return [(int(member), score) for member, score in rows]
+
+
+# ---------- 口味档案 user:<id>:taste_tags（10.2） ----------
+# 集合：member = tag id（存的是字符串），无 score。
+# 只缓存「算出来的结果」，怎么算（借阅 ∪ 评价的书 → 标签）是路由的活。
+
+TASTE_TAGS_TTL = 7 * 24 * 60 * 60   # 7 天兜底过期；正常刷新靠 clear_taste_tags（设计 §7.5 10.2）
+
+
+def _taste_tags_key(user_id: int) -> str:
+    return f"user:{user_id}:taste_tags"
+
+
+def get_taste_tags(user_id: int) -> set[int]:
+    """读口味档案，成员转回 int。key 不存在 → 空集合（含义 = 还没算过，路由自己去聚合）。
+
+    不吞 RedisError：Redis 挂了让异常冒回路由，由调用方决定降级。
+    """
+    members = get_redis().smembers(_taste_tags_key(user_id))
+    return {int(m) for m in members}
+
+
+def set_taste_tags(user_id: int, tag_ids) -> None:
+    """整份覆盖写口味档案，并挂 7 天 TTL。DEL / SADD / EXPIRE 一条管道发出去。
+
+    tag_ids 为空时只 DEL：Redis 存不了空集合，硬写也留不下 key。
+    代价 = 没口味的用户每次请求都重算一遍，反正只有一条聚合查询，不值得为它造哨兵值。
+    """
+    key = _taste_tags_key(user_id)
+    ids = {str(t) for t in tag_ids}
+    pipe = get_redis().pipeline()
+    pipe.delete(key)
+    if ids:
+        pipe.sadd(key, *ids)
+        pipe.expire(key, TASTE_TAGS_TTL)
+    pipe.execute()
+
+
+def clear_taste_tags(user_id: int) -> None:
+    """刷新点专用：删 key，下次请求重算。
+
+    调用点（10-12-01 拍定）：借书成功 / 还书成功 / 发评价成功，三处各一次；
+    和 incr_borrow_rank 一样不吞 RedisError —— 主流程别因为缓存清理失败而回滚。
+    """
+    get_redis().delete(_taste_tags_key(user_id))
