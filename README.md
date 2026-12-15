@@ -1,173 +1,71 @@
 # ReadMind
 
-基于 **FastAPI** 的图书发现与推荐平台，前端静态页已接入真实接口。
+ReadMind 是一个把“发现下一本书”做成完整阅读体验的全栈项目：你可以搜书、借书、试读、记录进度，也可以直接对 AI 说“最近想读点轻松的”，让它从馆藏里挑一本。
 
-AI 推荐的主线是“模型做语义理解与权衡，检索/评分仍由自己的数据完成”：
-LLM 负责提词、判断检索意图、排序和写一句推荐理由；关键词路、语义路、RRF 融合、候选池过滤和评分都在本地代码里。
+它不是把问题丢给大模型的聊天框。推荐真正发生在系统内部：模型负责理解意图、扩写检索词和最后排序；书是否存在、是否借过、是否在架、分类和标签是什么，全部由本地数据回答。AI 应该理解你，而不是替你编造一本书。
 
-## 技术栈
+项目按演示规模控制：40 本馆藏，其中 15 本有正文；数据通过 `scripts/` 本地导入，不开放公开写书接口。前端是暖色暗调的个人书架，后端是 FastAPI + MySQL + Redis，AI 用阿里云百炼的 qwen3.7-plus 和 text-embedding-v4。
 
-FastAPI + Uvicorn · SQLAlchemy 2.0 + MySQL（PyMySQL）· Alembic · Pydantic v2 · JWT（PyJWT）+ bcrypt · Redis · 阿里云百炼（qwen3.7-plus / text-embedding-v4，API Key 可选）· 原生 HTML/CSS/JS 前端
-
-## 当前进度
-
-| 模块 | 状态 |
-| --- | --- |
-| 认证：注册 / 登录 / 登出（JWT + Redis 黑名单） | ✅ |
-| 图书：列表 / 搜索 / 详情 / 借阅榜 | ✅（不开放 HTTP 写入，数据用 scripts 导入） |
-| 分类 / 来源 / 标签（标签只跟图书出参） | ✅ |
-| 书架：四区过滤 / 加 / 软删除 / 分区排序 | ✅ |
-| 借阅：借出 / 续借 / 归还 / Redis 借阅榜 / 行锁 | ✅ |
-| 正文：目录 / 单章 / 试读 / 进度 / 阅读时长 | ✅ |
-| 评价：写入 / 列表 / 50% 难度门槛 / 唯一约束 | ✅ |
-| 规则推荐：热门 / 个性化 / 口味缓存 | ✅ |
-| AI 荐书：提词 → 双路召回 → RRF → 候选池 → 排序 + 理由 | ✅（无 Key 自动走画像池兜底） |
-| 统计：KPI 五项 + 五维图 + 月度按天统计 | ✅ |
-| 用户资料 / 偏好 / 头像 | ✅ |
-| 前端：登录/注册、图书、搜索、分类、书架、借阅、阅读器、AI、资料、统计 | ✅ 已接真实接口 |
-
-数据层共 **14 张表**：原有 13 张（含 3 张多对多中间表）+ `book_embeddings` 向量表。
-
-## 本地运行
-
-```bash
-# 1. 建库
-mysql -uroot -p -e "CREATE DATABASE library_stream DEFAULT CHARSET utf8mb4;"
-
-# 2. 安装依赖
-pip install -r requirements.txt
-
-# 3. 配置
-# 在项目根目录放 .env（当前代码按运行目录读取 .env），字段可参考 app/.env.example
-# 数据库、JWT、Redis 必填项见 .env.example；DASHSCOPE_API_KEY 可以先留空
-
-# 4. 建表 / 迁移
-alembic upgrade head
-# 已有旧库但没有 alembic_version 时，首次只需标记一次：
-# alembic stamp head
-
-# 5. 启动
-uvicorn main:app --reload
-```
-
-启动后：
-
-- 前端：<http://127.0.0.1:8000/>（会跳到 `/static/login.html`）
-- Swagger：<http://127.0.0.1:8000/docs>
-
-> 没有 Redis 时：注册 / 登录 / 图书等大部分接口可用；登出、热搜、借阅榜、喜好缓存会走降级，部分推荐接口会慢几秒。
-> 没有 `DASHSCOPE_API_KEY` 时：`POST /ai/recommend` 直接走画像池规则排序，不调用外部 API。
-
-## 前端
-
-- `login.html`：登录 + 注册（账号、密码、昵称、手机、邮箱）。
-- `preview.html`：登录后的主应用，包含首页、分类、书架、借阅、阅读器、资料和统计。
-- 接口统一走 `static/api.js`；页面同源加载，不需要 CORS。
-- JWT 存在 `localStorage`；401 时清 token 并回到登录页。
-- 首页推荐、分类、搜索、书架、借阅、正文、AI、资料、统计都来自后端接口。
-- 顶部「注册」开关在登录页内切换，不单独建注册页。
-
-## 日志
-
-- `POST /logs` 接收前端日志，请求体 `{ "logs": [...] }`，每批最多 50 条。
-- 前端 `api.js` 自动收集 `console.log/info/warn/error/debug`、`window.error`、`unhandledrejection` 和 API 请求失败。
-- 2 秒批量上报，页面隐藏时用 `sendBeacon` 补发。
-- 客户端写入 `logs/client.log`，单个文件超过 5MB 自动轮转为 `client.log.1`；服务端写入 `logs/server.log`。
-- 前端和服务端都会脱敏 JWT、password、token、authorization、api_key、secret 等字段。
-- 服务端日志同时写 `logs/server.log`：捕获 Uvicorn 启动/访问日志和应用 logger，JSON 行、5MB 轮转。
-- `/logs` 已加进程内限流：每 IP 每分钟最多 600 条；多 worker 不共享计数，正式上线建议再放到 Redis/网关层。
-
-## 数据库迁移
-
-`main.py` 不再自动建表，表结构统一由 Alembic 管理。模型改了之后：
-
-```bash
-alembic revision --autogenerate -m "描述这次变更"
-alembic upgrade head
-alembic check
-```
-
-Alembic 和 FastAPI 读取同一份 `.env`。`alembic_version` 是迁移记录表，不计入业务表。
+技术栈：FastAPI · SQLAlchemy 2.0 · MySQL / PyMySQL · Alembic · Pydantic v2 · JWT + bcrypt · Redis · 阿里云百炼 · 原生 HTML/CSS/JS。
 
 ## AI 荐书
 
-接口：`POST /ai/recommend`（登录；请求体 `{prompt}`；每人每天 20 次）。
+`POST /ai/recommend` 的目标不是“生成一本书”，而是从现有馆藏里找到最合适的一本。用户只要说一句自然语言，系统会把它拆成几步：
 
-固定编排（不做自由 Agent loop）：
+- **理解**：模型把用户的话转成阅读意图和检索词，再映射到库里真实存在的分类和标签；模型不能凭空造词。
+- **召回**：关键词路负责标签、分类和书名/作者匹配；语义路把用户的话做 embedding，和书的向量算 cosine；两路用 RRF 融合成候选池。
+- **过滤**：借过的、已在书架的、评价过的书不再推荐；候选池里只有当前可借的馆藏书。
+- **排序和理由**：模型只从候选池里选最多 5 本，并给每条推荐写一句短理由。理由是解释，不是新的推荐来源。
 
-```text
-用户一段话
- ├─ AI 第一趟：提词 + 意图（池内词必须来自库里的标签/分类）
- ├─ 关键词路：标签/分类精确匹配；自由词 LIKE 书名/作者
- ├─ 语义路：query 向量与书向量算 cosine → topK
- ├─ RRF 融合 → 候选池（排除借过 / 在架 / 评过）
- └─ AI 第二趟：从候选里选 5 本 + 每条理由 ≤30 字
-```
+之所以不直接让模型“凭知识推荐”，是因为一个图书推荐产品首先应该诚实：推荐结果必须来自自己的目录、能借、能读、能解释。模型负责理解和取舍，书是否存在、是否可借、分类和标签是什么，由本地数据回答。
 
-降级口径：
+降级也是这套设计的一部分：
 
-- 提词失败 / 未配置 Key：整条落画像池规则排序（200，`fallback=true`）
-- query 向量化或语义路失败：只走关键词路（`degraded=["embedding_failed"]`）
-- 最终排序失败：按 RRF 顺序出最多 5 本，理由可缺；日志记录降级
-- 限流超限：429 `AI_RATE_LIMITED`；Redis 故障时额度计数 fail-open
+- 没有 `DASHSCOPE_API_KEY`，或提词 / 意图失败：整条链路走画像池的规则排序，接口仍返回 200，并标记 `fallback=true`。
+- query 向量化或语义路失败：只走关键词路，并在日志里记录降级原因。
+- 最终排序失败：按 RRF 顺序返回候选，理由允许缺失，不把请求变成 500。
+- 每个用户每天 20 次；Redis 故障时额度计数 fail-open，不因为缓存挂了就把人挡在门外。
 
-### 生成书向量
+向量存放在 `book_embeddings` 表里。书向量文本由书名、作者、分类、标签和章节标题拼接而成；同一文本 hash 和同一模型会跳过重算，改标签时只重算那一本。
 
 ```bash
-.venv\Scripts\python.exe scripts\build_embeddings.py --dry-run
-.venv\Scripts\python.exe scripts\build_embeddings.py
+python scripts/build_embeddings.py --dry-run
+python scripts/build_embeddings.py
 ```
 
-- 书向量文本 = 书名 + 作者 + 分类名 + 标签名 + 章节标题
-- 同一文本 hash + 同一模型：重跑自动跳过
-- 改一本书的标签：只重算那一本
-- 没有 Key 时脚本会提示并退出，不会破坏已有向量
+## 其余功能
 
-## 已实现接口（摘要）
+书架、借阅、试读和正文阅读共同构成 AI 推荐需要的上下文：想读、在读、已读完、借阅中、逾期、已归还、试读剩余时间、阅读进度和阅读时长都在服务端现算，前端不自己拼状态。借书、续借、还书、试读、进度和阅读日志都有对应的权限判断与状态机。
 
-- 认证：`POST /auth/register`、`POST /auth/login`、`POST /auth/logout`（历史遗留还挂在 `/user/*`）
-- 图书：`GET /books/`、`GET /books/search`、`GET /books/ranking`、`GET /books/{id}`
-- 分类 / 来源：`GET /categories`、`GET /sources`
-- 书架：`GET /user/books?section=&include_trials=true`、`POST /user/books/{id}`、`DELETE /user/books/{id}`（软删除）
-- 借阅：`GET/POST /borrows`、`POST /borrows/{id}/renew`、`POST /borrows/{id}/return`
-- 正文：`GET /books/{id}/chapters`、`GET /books/{id}/chapters/{seq}`、`POST /books/{id}/open`、`PUT /books/{id}/progress`、`POST /books/{id}/reading`
-- 评价：`POST /reviews`、`GET /books/{id}/reviews`
-- 推荐：`GET /search/hot`、`GET /recommend/hot`、`GET /recommend/personal`、`POST /ai/recommend`
-- 统计：`GET /user/stats`、`GET /user/stats/monthly`、`GET /user/reading-logs`
-- 资料：`GET/PUT /user/profile`、`PUT /user/preferences`、`POST /user/avatar`
-- 日志：`POST /logs`（前端控制台输出与异常上报）
+账号、资料和统计目前够用：JWT 登录和登出黑名单、昵称 / 简介 / 头像 / 偏好、阅读目标、月度柱状图、年度热力图和五维偏好图都已接通。前端登录后直接使用真实接口，不再有 mock 数据。
 
-## 几条原则
+日志方面，前端会自动收集 `console.*`、`window.error`、未捕获 Promise 和 API 失败，批量发到 `POST /logs`；客户端日志写 `logs/client.log`，服务端 Uvicorn 和应用日志写 `logs/server.log`，都做了脱敏和 5MB 轮转。
 
-- **认证 / 授权 / 数据隔离三分**：401 是“没身份”，403 是“有身份没资格”，404 是“不是你的，我不告诉你它存在”。
-- **密码只存 bcrypt 哈希**；bcrypt 上限 72 字节，超出显式报错而不是静默截断。
-- **`user_id` 永远从 token 里取**，不接受客户端传入。
-- **JWT 带 `jti`**：登出时把编号写进黑名单，TTL 等于该 token 的剩余有效期。
-- **Redis 降级统一 fail-open**：查黑名单失败放行，写黑名单失败登出照常成功。
-- **状态现算不落库**：书架四区、借阅状态、书的在架/借出、平均评分都由数据推导。
+## 运行
 
-## 目录
+需要本机有 MySQL 和 Redis。首次准备：
 
-```text
-main.py                 入口：创建应用、挂载路由
-alembic.ini             Alembic 配置
-alembic/                迁移 env 与 versions
-app/
-  database.py           引擎 / Session / 基类 / get_db 依赖
-  core/                 配置、bcrypt + JWT、鉴权依赖、Redis 连接池、AI 客户端
-  models/               14 张表的 ORM 模型与中间表
-  routers/              auth / book / category / user / borrows / chapters /
-                        review / recommend / stats / profile
-  Schemas/              各接口出入参
-scripts/                种子导入、正文抓取、书向量生成
-logs/                   运行时生成的 client.log / server.log（gitignore）
-static/                 前端静态页与 api.js
+```bash
+pip install -r requirements.txt
+# 复制 app/.env.example 为项目根目录 .env，填好数据库和 Redis
+alembic upgrade head
+python scripts/import_seed.py
+# 需要正文时再运行：python scripts/fetch_chapters.py
 ```
+
+启动：
+
+```bash
+uvicorn main:app --reload
+```
+
+- 前端：<http://127.0.0.1:8000/>
+- Swagger：<http://127.0.0.1:8000/docs>
+
+没有 `DASHSCOPE_API_KEY` 时可以正常启动，AI 会走画像池兜底；没有 Redis 时，登录、图书等大部分功能仍然可用，部分推荐缓存和借阅榜会降级。
 
 ## 验证
 
-外部回归套件覆盖认证、图书、书架、借阅、正文状态机、评价、推荐、统计、资料、日志上报与限流、Redis 降级、AI 推荐兜底与模拟链路。当前结果：**48 passed, 0 xfailed**。
+外部回归套件目前 **48 passed / 0 xfailed**，覆盖认证、图书、书架、借阅、正文状态机、评价、推荐、统计、资料、日志上报与限流、Redis 降级和 AI 推荐兜底。前端另用 jsdom 做过页面冒烟，登录、书架、借阅、分类、统计、阅读器和 AI 兜底都能渲染，控制台无报错。
 
-前端用 `jsdom` 做了实际页面冒烟：登录、注册切换、40 本馆藏、书架、借阅、分类、统计、阅读器和 AI 兜底都能渲染，控制台无报错。
-
-> 已知未完成 / 待验收：真实数据库上的并发压测、真实 Qwen API 的首次联网验收。图书写入不开放 HTTP 接口，后续数据迭代用 `scripts/` 本地导入。
+真实百炼 API 的联网调用和真实 MySQL 并发压测还没有最终验收。
