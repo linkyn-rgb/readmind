@@ -2,6 +2,22 @@
 
 按施工顺序记录每个模块的收尾状态。设计文档负责「要做成什么样」，这里只记「已经做到哪」。最新在上。
 
+## 2026-12-15 · 第 10/11 步收尾：AI 荐书 / 月度统计 / 书架排序 / 资料接口
+
+- 新增 `POST /ai/recommend`：LLM 提词/意图 → 关键词 + 语义双路召回 → RRF → 候选池 → LLM 排序 + 理由；固定编排，不做自由 Agent loop。
+- 新增 `book_embeddings`（向量存 JSON）+ `scripts/build_embeddings.py`：按 source_hash 跳过、批量 ≤10、无 Key 时明确退出。
+- 新增 `app/core/ai.py`：百炼 chat / embedding 最小客户端，Key 默认空；无 Key、提词失败、语义失败、排序失败、额度超限都有降级/日志，接口不返回 500。
+- 新增 `GET /user/stats/monthly`：按本地 naive 时间按天聚合，没读的日子补 0；`GET /user/books` 按四个区的口径分别排序。
+- 新增 `GET/PUT /user/profile`、`PUT /user/preferences`、`POST /user/avatar`：资料白名单更新、偏好开关、头像类型/大小校验与服务端文件名。
+- 补齐横切缺口：图书详情 `rating`、`cover/author_bio`；半本书禁止借阅/加入书架；不存在的书章节目录 404；移出书架改软删；借书/续借/还书/开始试读加行锁。
+- 移除公开 `POST /books/`：演示产品不开放 HTTP 写入，图书数据用 `scripts/` 本地导入迭代。
+- 数据库：移除 `main.py` 的 `create_all`，接入 Alembic；初始迁移含 14 张业务表，现有库已 `stamp head`，`alembic check` 无差异。
+- 前端：`main.py` 挂 `/static`，根路径跳登录；登录/注册、图书、搜索、分类、书架、借阅、阅读器、AI、资料、统计全部接真实接口；移除“新增图书”入口。
+- 前端补充接口：图书 `chapter_count`；书架 `include_trials=true` + `in_shelf`；`GET /user/reading-logs`。
+- 日志：`api.js` 收集 `console.*`、`window.error`、`unhandledrejection` 和 API 失败，批量 `POST /logs`；客户端写 `logs/client.log`，服务端写 `logs/server.log`，敏感字段脱敏，5MB 轮转；`/logs` 加每 IP 每分钟 600 条限流。
+- 测试：外部回归套件 48 passed / 0 xfailed；jsdom 页面冒烟覆盖登录、40 本馆藏、书架、借阅、分类、统计、阅读器、AI 兜底，无控制台报错；日志接口另做 curl 和 jsdom 转发验证。
+- 未做/待验收：真实 `DASHSCOPE_API_KEY` 的联网调用、真实 MySQL 并发压测。
+
 ## 2026-12-13 · 第 3、5、6 步：分类与来源 / 书架 / 借阅并入
 
 - 距上次并入隔了三周：这段时间主要在打磨**书架和借阅的状态分流与增删改查**。书架一行身兼三职（在不在书架 / 试读凭证 / 阅读进度），借阅要按 `due_at`、`returned_at` 现算「借阅中 / 逾期 / 已还」，续借上限 3 次、逾期 12 小时内仍可续、还书要回写书架——状态判断和增删改查互相牵制，改到能跑通才一起并入。

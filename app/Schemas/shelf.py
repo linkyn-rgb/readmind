@@ -37,6 +37,7 @@ class user_book_out(BaseModel):
     trial_started_at:datetime | None=None # 第一次试读时间；None = 没试读过
     progress_ratio:float | None=None # 当前这一章读到的位置 0~1（前端显示「全书 X%」还要配上 seq）
     progress_seq:int | None=None #页数
+    in_shelf:bool=False               # 是否在书架；试读行可为 False
     section:shelfsection| None=None      # 属于哪个分区；库里不存，路由用 classify 现算后填
 
 class progress_update(BaseModel):

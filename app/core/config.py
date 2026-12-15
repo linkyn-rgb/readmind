@@ -19,7 +19,19 @@ class Settings(BaseSettings):
     REDIS_SOCKET_TIMEOUT: float = 2.0              # 连不上时 2 秒就失败，别让请求挂死
     REDIS_HEALTH_CHECK_INTERVAL: int = 30          # 空闲连接每 30 秒探活一次，防止拿到被服务端断掉的连接
 
-    model_config = {"env_file": ".env"}            # 同目录的 .env；环境变量的优先级更高
+    # ── AI ──────────────────────────────────────────────────────────
+    DASHSCOPE_API_KEY: str = ""                    # 留空时 AI 接口走规则兜底
+    DASHSCOPE_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    AI_CHAT_MODEL: str = "qwen3.7-plus"
+    AI_EMBEDDING_MODEL: str = "text-embedding-v4"
+    AI_EMBEDDING_DIM: int = 1024
+    AI_EMBEDDING_BATCH_SIZE: int = 10
+    AI_TIMEOUT_SECONDS: float = 3.0
+    AI_MAX_RETRIES: int = 0
+    AI_MAX_DAILY_CALLS: int = 20
+    AI_RERANK_CANDIDATES: int = 20
+
+    model_config = {"env_file": ".env"}
 
 
 settings = Settings()   # 模块级单例，别处 `from app.core.config import settings` 直接用

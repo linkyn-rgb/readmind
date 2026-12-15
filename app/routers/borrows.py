@@ -109,15 +109,20 @@ def post_borrow(data:borrowrecord_create,user:User=Depends(get_current_user),db:
     借书顺带把书加进书架（in_shelf=True）：书架行有就复用/置真，没有就新建。
     """
     now=datetime.now()
-    # ⑴ 同一本书不能同时借两次：查「我 + 这本书 + 没还」的流水
+    # 锁 book 行，避免并发重复借阅。
+    book = db.scalar(select(Book).where(Book.id == data.book_id).with_for_update())
+    if book is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND,detail="不存在此书")
+    # ⑵ 同一本书不能同时借两次：查「我 + 这本书 + 没还」的流水
     row=db.scalar(select(BorrowRecord).where(BorrowRecord.book_id==data.book_id,BorrowRecord.user_id==user.id).where(BorrowRecord.returned_at.is_(None)))
     if row is not None:
         raise HTTPException(status.HTTP_409_CONFLICT,detail="本书已借阅")
-    # ⑵ 书必须存在（注意：这一句只查了 Book.id，并没有判断「半本书」；
-    #    设计文档里半本书不给借，这层校验还没写，后面补）
-    itm=db.scalar(select(Book.id).where(data.book_id==Book.id))
-    if itm is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND,detail="不存在此书")
+    # 半本书不能借。
+    if db.scalar(select(Chapter.id).where(Chapter.book_id==data.book_id).limit(1)) is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "BOOK_NO_CONTENT", "message": "这本书暂无正文"},
+        )
     # ⑶ 建流水：due_at 必须服务端算，绝不能让客户端传到期日
     borrow=BorrowRecord(
     user_id=user.id,                          # 依赖给的 User 对象 → 取 id
@@ -183,11 +188,12 @@ def renew_book(id:int,user:User=Depends(get_current_user),db:Session=Depends(get
     和当初借的 3/7/14/30 天无关，不是临时占位。
     """
     # 查询同时带 id 和 user_id：别人的流水查出来就是 None，直接 404（不泄露存在性）
+    # 锁流水，避免并发续借。
     row = db.scalar(
     select(BorrowRecord).where(
         BorrowRecord.id == id,
         BorrowRecord.user_id == user.id,
-        )
+        ).with_for_update()
     )
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,detail="找不到此书")
@@ -218,12 +224,12 @@ def return_book(id:int,user:User=Depends(get_current_user),db:Session=Depends(ge
         404  流水不存在，或不是自己的
         409  已经还过了
     """
-    # 同样：id + user_id 一起查，越权访问表现为 404
+    # 锁流水，避免并发重复还书。
     row = db.scalar(
     select(BorrowRecord).where(
         BorrowRecord.id == id,
         BorrowRecord.user_id == user.id,
-        )
+        ).with_for_update()
     )
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,detail="未找到此书")

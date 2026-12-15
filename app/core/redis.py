@@ -20,6 +20,8 @@ API 依据：本机安装的 redis-py 8.1.0，用 `inspect.signature` 逐条核�
 """
 from __future__ import annotations
 
+from datetime import date
+
 from redis import ConnectionPool, Redis
 from redis.exceptions import RedisError
 
@@ -171,3 +173,19 @@ def clear_taste_tags(user_id: int) -> None:
     和 incr_borrow_rank 一样不吞 RedisError —— 主流程别因为缓存清理失败而回滚。
     """
     get_redis().delete(_taste_tags_key(user_id))
+
+
+# ---------- AI 每日限额 ----------
+
+AI_QUOTA_TTL = 24 * 60 * 60
+
+
+def use_ai_quota(user_id: int, limit: int = 20) -> tuple[bool, int]:
+    """AI 每日额度：返回 (是否允许, 今日已用)。"""
+    key = f"ai:quota:{user_id}:{date.today():%Y%m%d}"
+    redis = get_redis()
+    count = int(redis.incr(key))
+    if count == 1:
+        redis.expire(key, AI_QUOTA_TTL)
+    return count <= limit, count
+

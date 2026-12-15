@@ -22,3 +22,12 @@ Thumbs.db
 
 # 前端历史备份（只保留 preview.html / login.html 两个正式文件）
 static/preview_备份_*.html
+
+# 用户上传的头像属于运行数据，不进版本库
+static/avatars/
+
+# 前端日志与日志轮转产物
+logs/
+
+# 抓取脚本缓存（含正文抓取结果，不进版本库）
+scripts/.cache/

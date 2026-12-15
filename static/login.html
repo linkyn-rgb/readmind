@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ReadMind · 进来坐坐</title>
+<style>
+  :root {
+    --font: "Inter","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    --radius-sm: 6px; --radius: 8px; --radius-lg: 14px;
+    --t: .25s ease;
+  }
+  :root[data-theme="light"] {
+    --bg: #f0e8da; --surface: #fefaf5;
+    --hover: #f3e9db; --border: #e0d4c3;
+    --text: #3d3228; --text2: #7a6e60; --text3: #a89888;
+    --accent: #b8754f; --accent-text: #fff;
+    --accent-bg: rgba(184,117,79,.09);
+    --red: #c4706a;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1c1814; --surface: #26211c;
+    --hover: #322c26; --border: rgba(255,255,255,.07);
+    --text: #e8e0d5; --text2: #a09888; --text3: #706860;
+    --accent: #d4a574; --accent-text: #1c1814;
+    --accent-bg: rgba(212,165,116,.13);
+    --red: #d4918c;
+    --shape-opacity: .18;
+  }
+  :root[data-theme="light"] {
+    --shape-opacity: 1;
+  }
+  /* 暗色下光斑更亮更透 */
+  :root[data-theme="dark"] .glow.g1 { opacity:.9; }
+  :root[data-theme="dark"] .glow.g2 { opacity:.85; }
+  :root[data-theme="dark"] .glow.g3 { opacity:.8; }
+  :root[data-theme="dark"] .blob { border-color:rgba(220,180,140,.1); }
+  :root[data-theme="dark"] .blob.b3 { background:rgba(220,160,120,.08); }
+  :root[data-theme="dark"] .particle { opacity:1.2; }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family:var(--font); background:var(--bg); color:var(--text);
+    min-height:100vh; display:flex; align-items:center; justify-content:center;
+    overflow:hidden; line-height:1.6;
+  }
+  /* 全局噪点 */
+  body::before {
+    content:''; position:fixed; inset:0; z-index:9999; pointer-events:none;
+    opacity:.03;
+    background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.75' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* 背景系统：大胆重叠的渐变光团 + 噪点肌理 */
+  .bg-shapes { position:fixed; inset:0; z-index:-1; pointer-events:none; overflow:hidden; }
+
+  /* 光团们 — 更大胆的颜色，更随意的位置 */
+  .bg-shapes .glow {
+    position:absolute; border-radius:50%; filter:blur(60px);
+    animation: breathe 10s ease-in-out infinite;
+  }
+  .glow.g1 { /* 右上暖橘 — 像落日 */
+    top:-20%; right:-10%; width:60vmin; height:60vmin;
+    background:radial-gradient(circle, rgba(232,140,80,.28) 0%, transparent 70%);
+    animation-delay:0s;
+  }
+  .glow.g2 { /* 左下桃粉 — 年轻感 */
+    bottom:-15%; left:-8%; width:50vmin; height:55vmin;
+    background:radial-gradient(circle, rgba(210,120,100,.22) 0%, transparent 70%);
+    animation-delay:3s;
+  }
+  .glow.g3 { /* 中右暖金 */
+    top:30%; right:25%; width:35vmin; height:35vmin;
+    background:radial-gradient(circle, rgba(210,170,110,.2) 0%, transparent 70%);
+    animation-delay:6s;
+  }
+  .glow.g4 { /* 左上淡绿 — 中和暖色 */
+    top:10%; left:20%; width:30vmin; height:30vmin;
+    background:radial-gradient(circle, rgba(150,190,140,.14) 0%, transparent 70%);
+    animation-delay:1.5s;
+  }
+  @keyframes breathe {
+    0%,100% { transform:scale(1) translate(0,0); opacity:.8; }
+    33% { transform:scale(1.1) translate(1.5vmin,-1vmin); opacity:1; }
+    66% { transform:scale(.95) translate(-1vmin,1.5vmin); opacity:.7; }
+  }
+
+  /* 大块不规则 blob — 叠加在光团之上，有轮廓感 */
+  .bg-shapes .blob {
+    position:absolute; border:1.5px solid rgba(200,140,100,.12);
+    animation: blobSpin 25s linear infinite;
+  }
+  .blob.b1 { /* 大号不规则椭圆线框 */
+    top:15%; right:15%; width:40vmin; height:40vmin;
+    border-radius:63% 37% 54% 46% / 43% 58% 42% 57%;
+  }
+  .blob.b2 { /* 中小号，反向转 */
+    top:50%; left:10%; width:25vmin; height:25vmin;
+    border-radius:41% 59% 43% 57% / 56% 44% 52% 48%;
+    animation-direction:reverse; animation-duration:20s;
+    border-color:rgba(180,150,120,.1);
+  }
+  .blob.b3 { /* 更小的实心半透明块 */
+    bottom:20%; right:25%; width:18vmin; height:18vmin;
+    background:rgba(220,160,120,.06);
+    border:none; border-radius:55% 45% 60% 40% / 50% 55% 45% 50%;
+    animation: blobMorph 12s ease-in-out infinite;
+  }
+  @keyframes blobSpin {
+    from { transform:rotate(0deg); }
+    to { transform:rotate(360deg); }
+  }
+  @keyframes blobMorph {
+    0%,100% { border-radius:55% 45% 60% 40% / 50% 55% 45% 50%; transform:rotate(0deg); }
+    50% { border-radius:42% 58% 48% 52% / 55% 42% 58% 45%; transform:rotate(10deg); }
+  }
+
+  /* 装饰网格点阵 — 像唱片封面上的微孔 */
+  .bg-shapes .dot-grid {
+    position:absolute; top:40%; right:8%; display:grid;
+    grid-template-columns:repeat(6,1fr); gap:10px; opacity:.08;
+    animation: driftSlow 20s ease-in-out infinite;
+  }
+  .bg-shapes .dot-grid span {
+    width:3px; height:3px; border-radius:50%; background:var(--accent);
+  }
+  @keyframes driftSlow {
+    0%,100% { transform:translate(0,0); }
+    50% { transform:translate(1vmin,-.8vmin); }
+  }
+
+  /* 手绘风格短线 — 像草稿纸上随手画的标记 */
+  .bg-shapes .scribble {
+    position:absolute; bottom:30%; left:55%;
+    width:80px; height:2px; background:rgba(200,140,100,.15);
+    border-radius:2px; transform:rotate(-12deg);
+    animation: scribbleFloat 9s ease-in-out infinite;
+  }
+  .bg-shapes .scribble::after {
+    content:''; position:absolute; top:6px; left:10px; width:50px; height:1.5px;
+    background:rgba(180,150,120,.12); border-radius:2px; transform:rotate(8deg);
+  }
+  @keyframes scribbleFloat {
+    0%,100% { transform:rotate(-12deg) translateY(0); }
+    50% { transform:rotate(-9deg) translateY(-8px); }
+  }
+
+  /* 悬浮粒子：比之前更多、更活泼 */
+  .bg-shapes .particle {
+    position:absolute; border-radius:50%; animation: particleFloat 8s ease-in-out infinite;
+  }
+  .bg-shapes .p1 { width:5px; height:5px; background:rgba(210,140,90,.35); top:25%; left:30%; animation-delay:0s; animation-duration:6s; }
+  .bg-shapes .p2 { width:3px; height:3px; background:rgba(200,120,80,.3); top:55%; left:65%; animation-delay:1.5s; animation-duration:7.5s; }
+  .bg-shapes .p3 { width:6px; height:6px; background:rgba(180,160,120,.25); top:70%; left:20%; animation-delay:3s; animation-duration:5.5s; }
+  .bg-shapes .p4 { width:4px; height:4px; background:rgba(200,140,100,.3); top:35%; left:75%; animation-delay:2s; animation-duration:9s; }
+  .bg-shapes .p5 { width:3px; height:3px; background:rgba(220,150,100,.28); top:15%; left:50%; animation-delay:4.5s; animation-duration:6.5s; }
+  .bg-shapes .p6 { width:5px; height:5px; background:rgba(190,130,90,.25); top:60%; left:40%; animation-delay:1s; animation-duration:8s; }
+  @keyframes particleFloat {
+    0%,100% { transform:translateY(0) translateX(0) scale(1); opacity:.3; }
+    25% { transform:translateY(-18px) translateX(6px) scale(1.8); opacity:.6; }
+    50% { transform:translateY(-8px) translateX(-4px) scale(1.2); opacity:.4; }
+    75% { transform:translateY(-22px) translateX(3px) scale(1.5); opacity:.5; }
+  }
+
+  /* 整体容器：不对称布局 */
+  .login-wrapper {
+    display:flex; align-items:center; gap:60px;
+    max-width:780px; width:90vw; padding:20px;
+  }
+
+  /* 左侧：有态度的话 */
+  .login-left {
+    flex:1; min-width:0; padding-right:20px;
+    animation: fadeIn .7s ease both;
+  }
+  .login-left .ll-tag {
+    display:inline-block; padding:3px 10px; border-radius:10px;
+    background:var(--accent-bg); color:var(--accent);
+    font-size:10px; font-weight:600; letter-spacing:1.5px; text-transform:uppercase;
+    margin-bottom:16px;
+  }
+  .login-left .ll-quote {
+    font-size:44px; font-weight:900; color:var(--text); line-height:1.2;
+    letter-spacing:-.8px; margin-bottom:16px;
+  }
+  /* 暗色下标题加一点暖光 */
+  :root[data-theme="dark"] .login-left .ll-quote {
+    text-shadow:0 0 60px rgba(212,165,116,.15);
+  }
+  .login-left .ll-quote em {
+    font-style:normal; color:var(--accent);
+    background:linear-gradient(to top,var(--accent-bg) 40%,transparent 40%);
+    padding:0 2px;
+  }
+  .login-left .ll-sub {
+    font-size:13px; color:var(--text3); line-height:1.8;
+  }
+  @keyframes fadeIn {
+    from { opacity:0; transform:translateY(16px); }
+    to { opacity:1; transform:translateY(0); }
+  }
+
+  /* 右侧：登录卡片 — 顶部加一条颜色 */
+  .login-card {
+    flex-shrink:0; width:340px;
+    background:var(--surface); border:1px solid var(--border);
+    border-radius:var(--radius-lg); padding:0;
+    box-shadow:4px 8px 30px rgba(80,50,30,.1);
+    transform:rotate(-.8deg);
+    transition:transform .35s ease;
+    animation: cardIn .6s cubic-bezier(.4,0,.2,1) .2s both;
+    position:relative; overflow:hidden;
+  }
+  .login-card::before {
+    content:''; display:block; height:3px;
+    background:linear-gradient(90deg, var(--accent), #d4a574, #c9a34a, #d4a574, var(--accent));
+    background-size:200% 100%;
+    animation: shimmer 4s ease-in-out infinite;
+  }
+  @keyframes shimmer {
+    0%,100% { background-position:0% 50%; }
+    50% { background-position:100% 50%; }
+  }
+  .login-card:hover { transform:rotate(0deg) translateY(-3px); }
+  .login-card .card-body { padding:30px 28px 32px; position:relative; }
+  .login-card .card-body::after {
+    content:''; position:absolute; inset:0; pointer-events:none;
+    background:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.04'/%3E%3C/svg%3E");
+  }
+  @keyframes cardIn {
+    from { opacity:0; transform:rotate(-.8deg) translateY(20px); }
+    to { opacity:1; transform:rotate(-.8deg) translateY(0); }
+  }
+
+  .login-card h2 {
+    font-size:20px; font-weight:700; margin-bottom:4px; letter-spacing:-.2px;
+  }
+  .login-card .lc-subtitle {
+    font-size:12px; color:var(--text3); margin-bottom:24px;
+  }
+
+  /* 输入框 */
+  .input-group {
+    position:relative; margin-bottom:18px;
+  }
+  .input-group input {
+    width:100%; padding:12px 0 8px;
+    background:transparent; border:none; border-bottom:1px solid var(--border);
+    font-size:14px; color:var(--text); font-family:var(--font); outline:none;
+    transition:border-color var(--t);
+  }
+  .input-group input::placeholder { color:var(--text3); }
+  .input-group input:focus { border-bottom-color:var(--accent); }
+  .input-group.shake { animation: shake .4s ease; }
+  @keyframes shake {
+    0%,100% { transform:translateX(0); }
+    20% { transform:translateX(-4px); }
+    40% { transform:translateX(4px); }
+    60% { transform:translateX(-3px); }
+    80% { transform:translateX(2px); }
+  }
+
+  /* 按钮 */
+  .login-btn {
+    width:100%; padding:12px; margin-top:8px;
+    background:var(--accent); color:var(--accent-text); border:none;
+    border-radius:var(--radius); font-size:14px; font-weight:600;
+    cursor:pointer; font-family:var(--font); transition:all var(--t);
+    letter-spacing:.3px;
+  }
+  .login-btn:hover { filter:brightness(1.12); transform:translateY(-1px); box-shadow:0 3px 12px var(--accent-bg); }
+  .login-btn:active { transform:translateY(0) scale(.97); }
+
+  /* 提示文字 */
+  .login-hint {
+    font-size:11px; color:var(--red); margin-top:10px; text-align:center;
+    opacity:0; transition:opacity .3s ease; min-height:18px;
+  }
+  .login-hint.show { opacity:1; }
+
+  /* 底部文案 */
+  .login-footer {
+    text-align:center; margin-top:20px; font-size:11px; color:var(--text3);
+  }
+  .login-footer span { cursor:pointer; color:var(--accent); }
+  .login-footer span:hover { text-decoration:underline; }
+
+  /* 主题切换小按钮 */
+  .theme-mini {
+    position:fixed; top:16px; right:16px; z-index:10;
+    width:34px; height:34px; border-radius:50%; border:1px solid var(--border);
+    background:var(--surface); cursor:pointer; font-size:15px;
+    display:flex; align-items:center; justify-content:center;
+    transition:all var(--t);
+  }
+  .theme-mini:hover { border-color:var(--accent); }
+  .theme-mini:active { transform:scale(.92); }
+
+  /* 登录过渡遮罩 */
+  .login-transition {
+    position:fixed; inset:0; z-index:9999; pointer-events:none;
+    background:var(--bg); opacity:0; transition:opacity .5s ease;
+  }
+  .login-transition.active { opacity:1; pointer-events:auto; }
+
+  @media (max-width:680px) {
+    .login-wrapper { flex-direction:column; gap:24px; }
+    .login-left { text-align:center; padding-right:0; }
+    .login-left .ll-quote { font-size:24px; }
+    .login-left .ll-tag { margin-bottom:10px; }
+    .login-card { width:100%; max-width:340px; transform:none; }
+    .login-card:hover { transform:translateY(-2px); }
+    .bg-shapes .dot-grid { display:none; }
+    .bg-shapes .scribble { display:none; }
+  }
+
+  /* === 尊重系统动效偏好 === */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<!-- 背景 -->
+<div class="bg-shapes">
+  <div class="glow g1"></div><div class="glow g2"></div><div class="glow g3"></div><div class="glow g4"></div>
+  <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+  <div class="dot-grid"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+  <div class="scribble"></div>
+  <div class="particle p1"></div><div class="particle p2"></div><div class="particle p3"></div><div class="particle p4"></div><div class="particle p5"></div><div class="particle p6"></div>
+</div>
+
+<button class="theme-mini" id="themeMini" title="切换深浅色">🌓</button>
+
+<div class="login-wrapper">
+  <!-- 左侧 -->
+  <div class="login-left">
+    <span class="ll-tag">内测中 · 爱书人的角落</span>
+    <p class="ll-quote">不装。<br>找本<em>好书</em>，<br>就这么简单。</p>
+    <p class="ll-sub">没有广告，不收集隐私<br>就是一个干干净净的书架</p>
+  </div>
+
+  <!-- 右侧登录卡 -->
+  <div class="login-card">
+    <div class="card-body">
+      <h2>进来坐坐</h2>
+      <p class="lc-subtitle">登录后继续</p>
+
+      <div class="input-group" id="groupAccount">
+        <input type="text" id="account" placeholder="登录账号" autocomplete="username">
+      </div>
+
+      <div class="input-group" id="groupPassword">
+        <input type="password" id="password" placeholder="密码" autocomplete="current-password">
+      </div>
+
+      <div id="registerFields" style="display:none">
+        <div class="input-group" id="groupNickname">
+          <input type="text" id="nickname" placeholder="昵称（3-50 字）" autocomplete="nickname">
+        </div>
+        <div class="input-group" id="groupPhone">
+          <input type="text" id="phone" placeholder="手机号（至少 6 位）" autocomplete="tel">
+        </div>
+        <div class="input-group" id="groupEmail">
+          <input type="email" id="email" placeholder="邮箱" autocomplete="email">
+        </div>
+      </div>
+
+      <button class="login-btn" id="loginBtn">推门进去</button>
+      <p class="login-hint" id="loginHint"></p>
+
+      <div class="login-footer" id="loginFooter">
+        还没来过？<span id="fakeRegister">注册一个</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="api.js"></script>
+<script>
+var html = document.documentElement;
+
+// 主题切换
+var themeMini = document.getElementById('themeMini');
+themeMini.addEventListener('click', function(){
+  var n = html.getAttribute('data-theme')==='dark'?'light':'dark';
+  html.setAttribute('data-theme',n); localStorage.setItem('theme',n);
+});
+(function(){
+  var s = localStorage.getItem('theme');
+  if (!s) { html.setAttribute('data-theme','dark'); localStorage.setItem('theme','dark'); }
+  else html.setAttribute('data-theme',s);
+})();
+
+// 登录 / 注册
+var loginBtn = document.getElementById('loginBtn');
+var accountEl = document.getElementById('account');
+var passwordEl = document.getElementById('password');
+var nicknameEl = document.getElementById('nickname');
+var phoneEl = document.getElementById('phone');
+var emailEl = document.getElementById('email');
+var registerFields = document.getElementById('registerFields');
+var loginFooter = document.getElementById('loginFooter');
+var loginHint = document.getElementById('loginHint');
+var registerMode = false;
+
+function setMode(isRegister) {
+  registerMode = !!isRegister;
+  registerFields.style.display = registerMode ? 'block' : 'none';
+  loginBtn.textContent = registerMode ? '创建账号' : '推门进去';
+  loginBtn.disabled = false;
+  loginBtn.style.pointerEvents = '';
+  loginFooter.innerHTML = registerMode
+    ? '已有账号？<span id="fakeRegister">去登录</span>'
+    : '还没来过？<span id="fakeRegister">注册一个</span>';
+  loginFooter.querySelector('#fakeRegister').addEventListener('click', function () {
+    setMode(!registerMode);
+  });
+  loginHint.classList.remove('show');
+}
+setMode(false);
+
+loginBtn.addEventListener('click', async function () {
+  var acc = accountEl.value.trim();
+  var pwd = passwordEl.value.trim();
+
+  if (!acc && !pwd) {
+    shake(document.getElementById('groupAccount'));
+    shake(document.getElementById('groupPassword'));
+    showHint('账号和密码都要填');
+    return;
+  }
+  if (!acc) {
+    shake(document.getElementById('groupAccount'));
+    showHint('账号还没填');
+    accountEl.focus();
+    return;
+  }
+  if (!pwd) {
+    shake(document.getElementById('groupPassword'));
+    showHint('密码还没填');
+    passwordEl.focus();
+    return;
+  }
+
+  if (registerMode) {
+    var nickname = nicknameEl.value.trim();
+    var phone = phoneEl.value.trim();
+    var email = emailEl.value.trim();
+    if (nickname.length < 3) {
+      shake(document.getElementById('groupNickname'));
+      showHint('昵称至少 3 个字');
+      nicknameEl.focus();
+      return;
+    }
+    if (acc.length < 6) {
+      shake(document.getElementById('groupAccount'));
+      showHint('账号至少 6 位');
+      accountEl.focus();
+      return;
+    }
+    if (pwd.length < 6) {
+      shake(document.getElementById('groupPassword'));
+      showHint('密码至少 6 位');
+      passwordEl.focus();
+      return;
+    }
+    if (phone.length < 6) {
+      shake(document.getElementById('groupPhone'));
+      showHint('手机号至少 6 位');
+      phoneEl.focus();
+      return;
+    }
+    if (email.length < 6) {
+      shake(document.getElementById('groupEmail'));
+      showHint('邮箱还没填');
+      emailEl.focus();
+      return;
+    }
+  }
+
+  loginBtn.textContent = registerMode ? '创建中…' : '核对中…';
+  loginBtn.disabled = true;
+  loginBtn.style.pointerEvents = 'none';
+  try {
+    if (registerMode) {
+      await ReadMindAPI.register({
+        username: nicknameEl.value.trim(),
+        password: pwd,
+        account: acc,
+        phone: phoneEl.value.trim(),
+        email: emailEl.value.trim()
+      });
+    }
+    await ReadMindAPI.login(acc, pwd);
+  } catch (error) {
+    setMode(registerMode);
+    showHint(error.message || '登录失败');
+    return;
+  }
+
+  loginBtn.textContent = '门开了…';
+  var overlay = document.createElement('div');
+  overlay.className = 'login-transition';
+  document.body.appendChild(overlay);
+  requestAnimationFrame(function () { overlay.classList.add('active'); });
+  setTimeout(function () { window.location.href = 'preview.html'; }, 700);
+});
+
+// 回车登录
+passwordEl.addEventListener('keydown', function(e){
+  if (e.key === 'Enter') loginBtn.click();
+});
+accountEl.addEventListener('keydown', function(e){
+  if (e.key === 'Enter') passwordEl.focus();
+});
+
+// 辅助函数
+function shake(el) {
+  el.classList.remove('shake');
+  void el.offsetWidth;
+  el.classList.add('shake');
+}
+
+function showHint(msg) {
+  loginHint.textContent = msg;
+  loginHint.classList.add('show');
+  clearTimeout(loginHint._timer);
+  loginHint._timer = setTimeout(function(){ loginHint.classList.remove('show'); }, 2500);
+}
+
+</script>
+</body>
+</html>

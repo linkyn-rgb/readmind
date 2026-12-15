@@ -21,7 +21,7 @@ sessionlocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
 class base(DeclarativeBase):
-    """所有模型的基类。模型继承它，表才会进 base.metadata（建表靠这个）。"""
+    """所有模型的基类；Alembic 迁移读取 base.metadata。"""
     pass
 
 

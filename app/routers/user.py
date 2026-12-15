@@ -7,9 +7,9 @@
 """
 from fastapi import APIRouter,HTTPException,Depends,status
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, or_
 from app.database import get_db
-from app.models.Shelf import user_book
+from app.models.Shelf import user_book, Readinglogs
 from app.models.User import User
 from app.models.Book import Book
 from app.models.Chapter import Chapter
@@ -21,52 +21,136 @@ from datetime import datetime, timezone
 from sqlalchemy import func
 router=APIRouter()
 @router.get("/books",response_model=list[user_book_out])
-def user_book_list(section:shelfsection | None=None,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    """我的书架：返回当前用户「在书架」的书，?section= 可按四区过滤。
-
-    section 是可选枚举（wish / reading / finished / paused）；
-    FastAPI 会在进函数前把 ?section=abc 这类非法值拦成 422。
-    """
-
-    # ── 怎么读这一大串：它是在「描述查询」，还没有执行 ──────────────────────
-    # select(user_book)   → 我要 user_book 这张表的行（整行对象，不是单列）
-    # .where(...)         → 加筛选条件，可以串多个，之间是 AND
-    # .options(...)       → 加载策略，不改变查出什么行，只改变"关联数据怎么取"
-    # .order_by(...)      → 排序
-    # 真正发 SQL 的是最后那一句 .all()（db.scalars 只是把结果流变成可迭代）
-    stm=db.scalars(select(user_book)
-    .where(user_book.user_id == user.id)            # 只查自己：user 来自 token（Depends），别人的书架碰不到
-    .where(user_book.in_shelf.is_(True))            # 只要在书架的；试读过的行在表里但 in_shelf=False，书架不该出现
-    .options(selectinload(user_book.book))          # 预加载书：先一条 SQL 把相关 Book 全捞回来，避免"每行再查一次"（N+1）
-    .order_by(user_book.added_at.desc())            # 最近加入的排前面（想读区的顺序；在读/已读完以后按时长排）
-    ).all()                                         # scalars 给结果流，.all() 才真正执行 SQL 并变成 list
+def user_book_list(section:shelfsection | None=None,include_trials:bool=False,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+    """我的书架：按四区过滤并排序；include_trials=true 时附带试读行。"""
+    stmt = (
+        select(user_book)
+        .where(user_book.user_id == user.id)
+        .options(selectinload(user_book.book))
+        .order_by(user_book.added_at.desc())
+    )
+    if include_trials:
+        stmt = stmt.where(or_(user_book.in_shelf.is_(True), user_book.trial_started_at.is_not(None)))
+    else:
+        stmt = stmt.where(user_book.in_shelf.is_(True))
+    stm = db.scalars(stmt).all()
     book_ids = [r.book_id for r in stm]
     now = datetime.now()
-    # 可选过滤：section 已被 FastAPI 解析成枚举，传 ?section=abc 在进函数前就 422 了。
-    # 注意这是"先把行全取回来，再在 Python 里筛"——因为"属于哪个区"没有存成字段，只能现算。
-    total=dict(db.execute(
-    select(Chapter.book_id, func.count())
-    .where(Chapter.book_id.in_(book_ids))
-    .group_by(Chapter.book_id)
-    ).all())
-    active_book_ids = set(db.scalars(
-    select(BorrowRecord.book_id).where(
-        BorrowRecord.user_id == user.id,
-        BorrowRecord.book_id.in_(book_ids),
-        BorrowRecord.returned_at.is_(None),
-        BorrowRecord.due_at > now,
+
+    # 每本书总章数。
+    total = dict(
+        db.execute(
+            select(Chapter.book_id, func.count())
+            .where(Chapter.book_id.in_(book_ids))
+            .group_by(Chapter.book_id)
+        ).all()
     )
-).all())
-    out = []
-    for r in stm:
-        sec = classify(r, total.get(r.book_id, 0), r.book_id in active_book_ids)                       # 每行只算一次区名
-        if section is not None and sec != section: # 传了区、又不是这个区 → 跳过
+    # 未还且未到期才算在读。
+    active_book_ids = set(
+        db.scalars(
+            select(BorrowRecord.book_id).where(
+                BorrowRecord.user_id == user.id,
+                BorrowRecord.book_id.in_(book_ids),
+                BorrowRecord.returned_at.is_(None),
+                BorrowRecord.due_at > now,
+            )
+        ).all()
+    )
+
+    # 在读 / 已读完按累计阅读秒数排。
+    reading_totals = dict(
+        db.execute(
+            select(Readinglogs.book_id, func.sum(Readinglogs.seconds))
+            .where(Readinglogs.user_id == user.id)
+            .group_by(Readinglogs.book_id)
+        ).all()
+    )
+    # 暂停区：未还的取应还时间，已还的取归还时间。
+    unreturned_due: dict[int, datetime] = {}
+    returned_at: dict[int, datetime] = {}
+    if book_ids:
+        for borrow in db.scalars(
+            select(BorrowRecord).where(
+                BorrowRecord.user_id == user.id,
+                BorrowRecord.book_id.in_(book_ids),
+            )
+        ).all():
+            if borrow.returned_at is None:
+                current = unreturned_due.get(borrow.book_id)
+                unreturned_due[borrow.book_id] = (
+                    max(current, borrow.due_at) if current is not None else borrow.due_at
+                )
+            else:
+                current = returned_at.get(borrow.book_id)
+                returned_at[borrow.book_id] = (
+                    max(current, borrow.returned_at) if current is not None else borrow.returned_at
+                )
+
+    def _timestamp(value: datetime | None) -> float:
+        """统一转时间戳，避免 aware / naive 时间直接比较。"""
+        return value.timestamp() if value is not None else 0.0
+
+    groups: dict[shelfsection, list[tuple[user_book, user_book_out]]] = {
+        section_value: [] for section_value in (
+            shelfsection.WISH,
+            shelfsection.READING,
+            shelfsection.FINISHED,
+            shelfsection.PAUSED,
+        )
+    }
+    trial_rows: list[tuple[user_book, user_book_out]] = []
+    for row in stm:
+        sec = classify(row, total.get(row.book_id, 0), row.book_id in active_book_ids)
+        if sec is None:
+            if include_trials and section is None and not row.in_shelf and row.trial_started_at is not None:
+                item = user_book_out.model_validate(row)
+                item.section = None
+                trial_rows.append((row, item))
             continue
-        item = user_book_out.model_validate(r)     # ORM 对象 → schema 实例
-        item.section = sec                         # 填区名
-        out.append(item)
-    # 返回 schema 实例列表：每行已带 section，response_model 只输出声明的字段
-    return out
+        if section is not None and sec != section:
+            continue
+        item = user_book_out.model_validate(row)
+        item.section = sec
+        groups[sec].append((row, item))
+
+    for sec, rows in groups.items():
+        if sec == shelfsection.WISH:
+            rows.sort(
+                key=lambda pair: (_timestamp(pair[0].added_at), pair[0].book_id),
+                reverse=True,
+            )
+        elif sec in (shelfsection.READING, shelfsection.FINISHED):
+            rows.sort(
+                key=lambda pair: (
+                    -int(reading_totals.get(pair[0].book_id, 0) or 0),
+                    pair[0].book.title or "",
+                    pair[0].book_id,
+                )
+            )
+        else:  # PAUSED
+            rows.sort(
+                key=lambda pair: (
+                    _timestamp(
+                        unreturned_due.get(pair[0].book_id)
+                        or returned_at.get(pair[0].book_id)
+                    ),
+                    pair[0].book_id,
+                ),
+                reverse=True,
+            )
+
+    # 按四区固定顺序输出，试读行放在最后。
+    order = (
+        shelfsection.WISH,
+        shelfsection.READING,
+        shelfsection.FINISHED,
+        shelfsection.PAUSED,
+    )
+    trial_rows.sort(
+        key=lambda pair: _timestamp(pair[0].trial_started_at),
+        reverse=True,
+    )
+    return [item for sec in order for _, item in groups[sec]] + [item for _, item in trial_rows]
 def classify(row:user_book, total: int, has_active_borrow: bool):
     """根据进度判断这本书属于书架哪个区（四区全现算，库里不存）。
 
@@ -103,18 +187,16 @@ def classify(row:user_book, total: int, has_active_borrow: bool):
     
 @router.post("/books/{book_id}",response_model=user_book_out)
 def user_book_create(book_id:int,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
-    """把一本书加入书架。
-
-    行为分三种：
-        - 这行不存在         → 新建（in_shelf=True，added_at=此刻）
-        - 行存在但不在书架   → 复用这一行，只把 in_shelf 置真（保留阅读进度）
-        - 行存在且已在书架   → 409，不重复加
-
-    书不存在 → 404。
-    """
+    """把书加入书架。"""
     res=db.get(Book,book_id)
     if res is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND,detail="找不到此书")
+    # 半本书不能加入书架。
+    if db.scalar(select(Chapter.id).where(Chapter.book_id==book_id).limit(1)) is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "BOOK_NO_CONTENT", "message": "这本书暂无正文"},
+        )
     # 先查「我 + 这本书」这一行：书架是 user_id × book_id 唯一，所以最多一行
     row=db.scalar(select(user_book).where(user_book.book_id==book_id).where(user_book.user_id==user.id))
     if row is None:
@@ -140,23 +222,31 @@ def user_book_create(book_id:int,user:User=Depends(get_current_user),db:Session=
 
 @router.delete("/books/{book_id}",status_code=status.HTTP_204_NO_CONTENT)
 def delete_book(book_id:int,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
-    """把一本书移出书架（不是删库里的书）。
-
-    返回 204 No Content，没有响应体。
-    这段逻辑和设计文档还不完全一致，现状是：
-        - 行不存在       → 404
-        - 不在书架       → 404
-        - 已经有阅读进度 → 409「已读，无法删除」
-        - 否则           → 真删这一行（db.delete）
-    ⚠️ 设计文档里书架行是「永不删」的（试读凭证也跟着这行），
-    以后可能该改成只把 in_shelf 置 False，而不是 db.delete。
-    """
+    """移出书架（软删除）。"""
     row=db.scalar(select(user_book).where(user_book.user_id==user.id).where(user_book.book_id==book_id))
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND,detail="此书不存在")
+        raise HTTPException(status.HTTP_404_NOT_FOUND,detail="资源不存在")
     if not row.in_shelf:
-        raise HTTPException(404, detail="书架里没有这本书")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="书架里没有这本书")
+    # 在借或已有进度时不能移出。
+    active=db.scalar(
+        select(BorrowRecord.id)
+        .where(
+            BorrowRecord.user_id==user.id,
+            BorrowRecord.book_id==book_id,
+            BorrowRecord.returned_at.is_(None),
+        )
+        .limit(1)
+    )
+    if active is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "SHELF_IS_BORROWING", "message": "这本书正在借阅中，无法移出书架"},
+        )
     if row.progress_seq>0 or row.progress_ratio>0:
-        raise HTTPException(status.HTTP_409_CONFLICT,detail="已读，无法删除")
-    db.delete(row)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "SHELF_HAS_PROGRESS", "message": "这本书已有阅读进度，无法移出书架"},
+        )
+    row.in_shelf=False
     db.commit()

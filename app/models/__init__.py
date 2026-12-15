@@ -8,3 +8,4 @@ from app.models.Shelf import user_book,Readinglogs
 from app.models.BorrowRecord import BorrowRecord
 from app.models.Chapter import Chapter
 from app.models.Review import Review
+from app.models.BookEmbedding import BookEmbedding

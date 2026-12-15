@@ -1,34 +1,46 @@
-"""项目入口：创建 FastAPI 应用、挂载路由、建表。
+"""项目入口：创建 FastAPI 应用并挂载路由。
 
-这个是逐步并入的切片：当前包含第 1 步「用户认证」、第 2 步「图书」、
-第 3 步「分类与来源」、第 5 步「书架」和第 6 步「借阅」。
-其余模块随步骤并入本仓库。
-
-启动（在仓库根目录、激活虚拟环境之后）：
+建表/变更用 Alembic：
+    alembic upgrade head
+启动：
     uvicorn main:app --reload
-Swagger 文档：http://127.0.0.1:8000/docs
 """
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
-from app.routers import auth,book,category,user,borrows
-from app.database import engine,base
-from app import models
+from app.routers import book,auth,category,user,borrows,chapters,review,recommend,stats,profile,logs
+from app.core.logging import setup_server_logging
 
-app = FastAPI(
-    title="Library Stream",
-    description="图书阅读平台后端 —— 当前开放用户认证、图书、分类与来源、书架与借阅模块",
-    version="0.3.0",
-)
+# 服务端日志写 logs/server.log；必须在启动前挂好 handler
+setup_server_logging()
+app=FastAPI()   # 应用实例；启动命令是 uvicorn main:app --reload
+# 挂路由。注意 auth.router 挂了两次：/user 和 /auth 两套前缀都能访问登录注册，
+# 后面接前端时最好只留一套（目前前端用的是哪个就留哪个）
+app.include_router(auth.router,prefix="/user",tags=["user"])
+app.include_router(book.router,prefix="/books",tags=["book"])
+app.include_router(auth.router,prefix="/auth",tags=["auth"])
+app.include_router(category.router,prefix="/categories",tags=["category"])
+app.include_router(category.source_router,prefix="/sources",tags=["source"])
+app.include_router(user.router,prefix="/user",tags=["shelf"])
+app.include_router(stats.router,prefix="/user",tags=["stats"])
+app.include_router(profile.router,prefix="/user",tags=["profile"])
+app.include_router(borrows.router,prefix="/borrows",tags=["borrow"])
+app.include_router(chapters.router,prefix="/books",tags=["chapter"])
+app.include_router(review.router,prefix="/reviews",tags=["review"])
+app.include_router(review.book_router,prefix="/books",tags=["review"])
+app.include_router(recommend.router, prefix="/search", tags=["recommend"])
+app.include_router(recommend.hot_router, prefix="/recommend", tags=["recommend"])
+app.include_router(recommend.ai_router, prefix="/ai", tags=["recommend"])
+# 前端日志接收；服务端日志不走 HTTP，直接写文件
+app.include_router(logs.router, prefix="/logs", tags=["logs"])
 
-# 完整项目里 auth.router 曾同时挂在 /user 和 /auth 两套前缀下；
-# 这里只保留 /auth，一套前缀更好维护。
-app.include_router(auth.router, prefix="/auth", tags=["auth"])
-app.include_router(book.router, prefix="/books", tags=["book"])
-app.include_router(category.router, prefix="/categories", tags=["category"])
-app.include_router(category.source_router, prefix="/sources", tags=["source"])
-app.include_router(user.router, prefix="/user", tags=["shelf"])
-app.include_router(borrows.router, prefix="/borrows", tags=["borrow"])
+# 前端静态页：http://127.0.0.1:8000/static/login.html
+app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"), name="static")
 
-# 开发期靠它同步表结构；接真实数据之前要换成 Alembic 迁移
-# ⚠️ drop_all 会删掉全部表，任何时候都不要打开
-base.metadata.create_all(bind=engine)
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/static/login.html")

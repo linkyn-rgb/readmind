@@ -1,17 +1,12 @@
-"""图书接口（第 2 步）：列表 / 搜索 / 榜单 / 详情 / 新增（删除待做）。
-
-挂载前缀 = /books。路由顺序有讲究：固定的 /search、/ranking 必须写在 /{book_id} 前面，
-否则 "search" 会被当成 book_id 去解析（见文件中部注释）。
-
-列表接口目前是公开的（不要求登录）；新增 / 删除也没有权限校验。
-"""
+"""图书接口：列表 / 搜索 / 榜单 / 详情。"""
 from fastapi import APIRouter,HTTPException,Depends,status,Query
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.database import get_db
-from app.models.Book import Book,Category,Source,book_categories,book_sources
-from app.models.BorrowRecord import BorrowRecord   # 只 import 模型，不 import borrows 路由（路由之间不互相依赖）
-from app.Schemas.book import bookout,bookcreate,listbook
+from app.models.Book import Book,Category,book_categories,book_sources
+from app.models.BorrowRecord import BorrowRecord
+from app.models.Chapter import Chapter
+from app.Schemas.book import bookout,listbook
 from app.models.Review import Review             # 榜单要算平均分（第 9 步 9.4）
 from app.core.redis import incr_search_hot, top_borrow_rank
 from redis.exceptions import RedisError
@@ -63,6 +58,19 @@ def _borrowed_book_ids(db:Session, book_ids:list[int]) -> set[int]:
     ).all()
     return set(rows)
 
+
+def _chapter_counts(db: Session, book_ids: list[int]) -> dict[int, int]:
+    """批量取章节数；0 表示半本书。"""
+    if not book_ids:
+        return {}
+    rows = db.execute(
+        select(Chapter.book_id, func.count())
+        .where(Chapter.book_id.in_(book_ids))
+        .group_by(Chapter.book_id)
+    ).all()
+    return {book_id: int(count) for book_id, count in rows}
+
+
 @router.get("/",response_model=listbook)
 def list_book(page:int=Query(1,ge=1),size:int=Query(20,ge=1,le=100),category_id:int | None=None,source_id: int | None=None,db:Session=Depends(get_db)):
     """图书列表：分页 + 按题材 / 来源筛选。"""
@@ -99,8 +107,12 @@ def list_book(page:int=Query(1,ge=1),size:int=Query(20,ge=1,le=100),category_id:
     # 直接 return book 的话 status 会是 None（ORM 对象没这个属性），所以这里先转成
     # bookout 再把 status 补上去；model_copy 只改这一个字段，其余字段保持校验后的值。
     borrowed=_borrowed_book_ids(db,[b.id for b in book])
+    counts=_chapter_counts(db,[b.id for b in book])
     items=[
-        bookout.model_validate(b).model_copy(update={"status":"out" if b.id in borrowed else "ok"})
+        bookout.model_validate(b).model_copy(update={
+            "status":"out" if b.id in borrowed else "ok",
+            "chapter_count":counts.get(b.id,0),
+        })
         for b in book
     ]
     return {"items":items,"total":num}
@@ -126,8 +138,12 @@ def search_book(q:str,db:Session=Depends(get_db)):
         except RedisError:
             logger.warning("热搜计数失败：q=%s", q)
     borrowed=_borrowed_book_ids(db,[b.id for b in book])
+    counts=_chapter_counts(db,[b.id for b in book])
     return [
-        bookout.model_validate(b).model_copy(update={"status":"out" if b.id in borrowed else "ok"})
+        bookout.model_validate(b).model_copy(update={
+            "status":"out" if b.id in borrowed else "ok",
+            "chapter_count":counts.get(b.id,0),
+        })
         for b in book
     ]
 
@@ -164,6 +180,7 @@ def ranking(db:Session=Depends(get_db)):
         rating_map = {book_id: float(avg) for book_id, avg in rows}
         items = []
         borrowed = _borrowed_book_ids(db, ids)
+        counts = _chapter_counts(db, ids)
         for book_id, _ in top:                    # 按榜的顺序遍历（降序）
             book = book_map.get(book_id)
             if book is None:                      # 库里已删的书，跳过
@@ -177,6 +194,7 @@ def ranking(db:Session=Depends(get_db)):
             item = item.model_copy(update={
                 "status": "out" if book_id in borrowed else "ok",   # borrowed = _borrowed_book_ids 返回的集合
                 "rating": rating,                                    # 已算好的平均分，顺手填
+                "chapter_count": counts.get(book_id, 0),
             })
             items.append(item)
         return {"items":items,"total":len(items)}
@@ -203,73 +221,15 @@ def get_book(book_id:int,db:Session=Depends(get_db)):
     # 注意：这里和列表的差别只是数量，判断口径必须一致，否则同一本书在两个页面上
     # 会一会儿「在架」一会儿「借走了」。
     borrowed=_borrowed_book_ids(db,[book_id])
+    # 详情页补齐平均评分和章节数。
+    rating=db.scalar(select(func.avg(Review.rating)).where(Review.book_id==book_id))
+    chapter_count=db.scalar(select(func.count()).where(Chapter.book_id==book_id))
     return bookout.model_validate(books).model_copy(
-        update={"status":"out" if book_id in borrowed else "ok"}
+        update={
+            "status":"out" if book_id in borrowed else "ok",
+            "rating":float(rating) if rating is not None else None,
+            "chapter_count":int(chapter_count or 0),
+        }
     )
 
-@router.post("/",response_model=bookout)
-def create_book(data:bookcreate,db:Session=Depends(get_db)):
-    """新增图书：先确认分类 / 来源都存在，再挂到关系上（中间表由 SQLAlchemy 自动写）。"""
-    payload=data.model_dump()
-    # 分类 / 来源不是 books 表的列，是中间表上的关系 → 先拆出来。
-    # pop 会从 dict 里删掉这两个键，剩下的键才全是 Book 自己的列，Book(**payload) 才不会因为
-    # 多出 category_ids/source_ids 参数报 TypeError。
-    category_ids=payload.pop("category_ids",[])
-    source_ids=payload.pop("source_ids",[])
-    # 去重：同一个 id 传两遍会在关系列表里 append 两个相同对象，
-    # commit 时往中间表插两条一样的 (book_id, category_id)，撞复合主键 → 500。
-    # dict.fromkeys 去重且保序；调用方给重复 id 不是错，静默收敛即可。
-    category_ids=list(dict.fromkeys(category_ids))
-    source_ids=list(dict.fromkeys(source_ids))
-    book=Book(**payload)   # 只构造对象，还没进数据库；此时 book.id 是 None
 
-    # ── 为什么要检验 id 存在 ─────────────────────────────────────────────
-    # 原则：永远不要信任客户端输入。接口是独立契约，/docs 上谁都敲得动，
-    # 不存在的 id 有很现实的路子钻进来：
-    #   ① 自己在 Swagger 手敲一个 999 测；
-    #   ② 前端手里是旧列表，后台已经把分类删了/合并了；
-    #   ③ 前端有 bug（把书的 id 塞进了 category_ids、数组下标错位）；
-    #   ④ 并发：拉到分类列表之后，那个分类正好被删掉。
-    # 前端校验只为体验（早点提示），后端校验才是正确性的最后一道 —— 这层不能省。
-    #
-    # ── 为什么先校验、后 append，而不是直接把 id 写进中间表 ──────────────────
-    # 不校验就写：提交时才撞上外键 → 1452 → 500，用户看到的是"服务器炸了"，
-    # 而错的其实是调用方给了一个不存在的 id。
-    # 先 db.get：查不到立刻 400（调用方的错 → 400；服务端自己出错才是 500）。
-    for cid in category_ids:
-        category=db.get(Category,cid)          # 按主键查，走索引；同 session 查过的会命中身份映射、不重复发 SQL
-        if category is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST,detail="分类不存在")
-        # append 的是「对象」，不是 id：关系列表里装的是 Category 实体。
-        # SQLAlchemy 一直在盯着这个列表，commit 时自动生成 INSERT INTO book_categories，
-        # 不用手写中间表语句 —— 中间表没有业务字段，才有资格被这样托管
-        # （对照 user_book：它带进度/试读时间，是"关联对象"，不能走 secondary）。
-        book.categories.append(category)
-    for sid in source_ids:
-        source=db.get(Source,sid)
-        if source is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST,detail="来源不存在")
-        book.sources.append(source)
-
-    # ── 所有判断都必须在 commit 之前 ───────────────────────────────────────
-    # 万一中途某个 400 抛出去，前面 append 的东西一个都没提交 → 事务丢弃，
-    # 库里不会留下"书建好了、分类只挂了一半"的脏数据（10-18 实测过）。
-    db.add(book)      # 把对象放进 session，等 commit 一起写
-    db.commit()       # 书 + 两张中间表的关联在同一个事务里落库：要么全成，要么全不成
-    db.refresh(book)  # commit 会过期化对象，重新读一遍拿到数据库生成/刷新的值（id 等）
-    # 刚建出来的书不可能已有借阅记录 → 状态确定是「在架」。
-    # 这里直接写 'ok' 而不是去查 borrows：新建的书在同一个事务里刚落库，
-    # 查一遍得到的结果必然是空，多一条 SQL 没有意义。
-    return bookout.model_validate(book).model_copy(update={"status":"ok"})
-
-# 删除接口先注释掉：books 和中间的 book_categories 没有配级联，
-# 直接删会因外键约束报 1451，得先清中间表 / 关联行
-# @router.delete("/{book_id}")
-# def delete_book(book_id:int,db:Session=Depends(get_db)):
-#     book=db.get(Book,book_id)
-#     if book is None:raise HTTPException(status.HTTP_404_NOT_FOUND,detail="不存在此书")
-#     db.delete(book)
-#     db.commit()
-    # 列表页的 bookout 带 categories/sources/tags，逐本懒加载会 N+1：
-    # 需要 .options(selectinload(Book.categories)) 之类，先记着
-    #.options(selectinload(Book.category))
