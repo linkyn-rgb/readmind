@@ -631,10 +631,18 @@
   .fp-welcome .fp-suggestions button:hover { border-color:var(--green); color:var(--green); }
   .fp-welcome .fp-suggestions button:active { transform:scale(.95); background:var(--green-bg); }
   .fp-messages { padding:0 16px; display:flex; flex-direction:column; gap:14px; flex:1; overflow-y:auto; }
-  .fp-msg { max-width:85%; font-size:13px; line-height:1.6; padding:12px 16px; animation: msgIn .3s ease both; }
+  .fp-msg { max-width:85%; font-size:13px; line-height:1.6; padding:12px 16px; animation: msgIn .3s ease both; white-space:pre-line; }
   @keyframes msgIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
   .fp-msg.ai { align-self:flex-start; background:var(--surface); border:1px solid var(--border); border-radius:4px 14px 14px 14px; }
   .fp-msg.user { align-self:flex-end; background:var(--accent); color:var(--accent-text); border-radius:14px 4px 14px 14px; }
+  .fp-books { align-self:flex-start; display:flex; flex-direction:column; gap:8px; width:min(520px,85%); animation:msgIn .3s ease both; }
+  .fp-book { display:flex; gap:10px; align-items:center; padding:8px 10px; text-decoration:none; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:10px; transition:border-color var(--t), transform var(--t); }
+  .fp-book:hover { border-color:var(--accent); transform:translateY(-1px); }
+  .fp-book:active { transform:scale(.99); }
+  .fp-book-cover { width:42px; height:58px; flex-shrink:0; border-radius:4px; background-size:cover; background-position:center; }
+  .fp-book-info { min-width:0; display:flex; flex-direction:column; gap:3px; text-align:left; }
+  .fp-book-title { font-size:13px; font-weight:600; color:var(--text); }
+  .fp-book-reason { font-size:11px; line-height:1.45; color:var(--text3); }
   .fp-msg.loading { align-self:flex-start; padding:14px 20px; }
   .fp-msg.loading .dots { display:flex; gap:3px; }
   .fp-msg.loading .dots span { width:5px; height:5px; border-radius:50%; background:var(--text3); animation: dotBounce 1.4s infinite; }
@@ -1508,7 +1516,7 @@
       </div>
       <div class="ai-panel" id="panelAi">
         <div class="ai-input-wrap">
-          <textarea placeholder="描述一下你的心情或喜好，我帮你挑书…" id="aiTextarea"></textarea>
+          <textarea placeholder="想聊两句，或告诉我你想读什么…" id="aiTextarea"></textarea>
           <button class="send-ai" id="sendAiBtn" title="发送">➤</button>
         </div>
         <div class="ai-prompts">
@@ -1930,14 +1938,14 @@
   <div class="fp-welcome" id="fpWelcome">
     <span class="fp-icon">✦</span><h2>跟我说说你的想法</h2>
     <div class="fp-suggestions">
-      <button>周末下雨窝在家</button><button>地铁上翻几页</button><button>想学点编程</button>
-      <button>冷门但好看的</button><button>睡不着翻翻</button><button>类似《活着》</button>
+      <button data-prompt="周末下雨窝在家，有什么书推荐？">周末下雨窝在家</button><button data-prompt="地铁上能翻几页，有什么书推荐？">地铁上翻几页</button><button data-prompt="想学点编程，有什么书推荐？">想学点编程</button>
+      <button data-prompt="推荐几本冷门但好看的书">冷门但好看的</button><button data-prompt="睡不着，推荐几本适合翻翻的书">睡不着翻翻</button><button data-prompt="想找类似《活着》的书">类似《活着》</button>
     </div>
   </div>
   <div class="fp-messages" id="fpMessages"></div>
   <div class="ai-fp-input">
     <div class="fp-input-row">
-      <textarea placeholder="描述你的心情或偏好…" id="fpTextarea" rows="1"></textarea>
+      <textarea placeholder="想聊两句，或告诉我你想读什么…" id="fpTextarea" rows="1"></textarea>
       <button class="fp-send" id="fpSendBtn">➤</button>
     </div>
   </div>
@@ -2404,68 +2412,151 @@ function enableFpPrompts(){
   for (var i=0;i<btns.length;i++){ btns[i].style.opacity=''; btns[i].style.pointerEvents=''; }
 }
 
-// ═════ 全屏AI ═════
+// ═════ 全屏AI（多轮聊天） ═════
 var afp=document.getElementById('aiFullpage'), fpw=document.getElementById('fpWelcome'),
     fpt=document.getElementById('fpTextarea'), fpm=document.getElementById('fpMessages');
-document.getElementById('heroAiEntry').addEventListener('click',function(){ afp.classList.add('open'); document.body.classList.add('scroll-locked'); setTimeout(function(){fpt.focus();},300); });
-document.getElementById('fpClose').addEventListener('click',function(){afp.classList.remove('open'); document.body.classList.remove('scroll-locked');});
-document.querySelector('[data-tab="ai"]').addEventListener('dblclick',function(){ afp.classList.add('open'); });
-document.getElementById('fpSendBtn').addEventListener('click', sendAiMessage);
-fpt.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendAiMessage(); }});
+var aiTextareaEl=document.getElementById('aiTextarea');
+var aiHistory=[];   // 只活在当前页面；刷新/重登清空
+var aiSending=false;
 
-// AI 快捷建议点击
-document.querySelectorAll('.fp-suggestions button').forEach(function(btn){
-  btn.addEventListener('click',function(){
-    fpw.style.display='none';
-    disableFpPrompts();
-    var t = this.textContent;
-    var prompt = '推荐一些' + t + '的书';
-    fpm.innerHTML += '<div class="fp-msg user">' + esc(prompt) + '</div>';
-    simulateAiReply(prompt);
-  });
-});
-
-function sendAiMessage(){
-  var t=fpt.value.trim(); if(!t)return;
-  fpw.style.display='none';
-  fpm.innerHTML += '<div class="fp-msg user">'+esc(t)+'</div>';
-  fpt.value=''; fpm.scrollTop=fpm.scrollHeight;
-  disableFpPrompts();
-  simulateAiReply(t);
+// 打开全屏 AI；可以带一句预先填好的话。
+function openAiFullpage(text){
+  afp.classList.add('open');
+  document.body.classList.add('scroll-locked');
+  setTimeout(function(){
+    if(text){ fpt.value=text; sendAiMessage(); }
+    else fpt.focus();
+  }, 300);
 }
 
-// ══ AI 推荐 ══
-async function simulateAiReply(prompt){
-  var loadEl = document.createElement('div');
-  loadEl.className = 'fp-msg ai loading';
-  loadEl.innerHTML = '<div style="font-size:11px;color:var(--text3);margin-bottom:8px;">正在帮你翻书架…</div><div class="dots"><span></span><span></span><span></span></div>';
+// 追加一条聊天气泡。
+function appendFpMessage(role, text){
+  var el=document.createElement('div');
+  el.className='fp-msg '+role;
+  el.textContent=text || '';
+  fpm.appendChild(el);
+  fpm.scrollTop=fpm.scrollHeight;
+  return el;
+}
+
+// 追加推荐书卡；封面和书名都可点。
+function appendFpBooks(items){
+  var wrap=document.createElement('div');
+  wrap.className='fp-books';
+  items.forEach(function(item){
+    var id=String(item.id);
+    var a=document.createElement('a');
+    a.className='fp-book';
+    a.href='preview.html?book='+encodeURIComponent(id);
+    a.dataset.book=id;
+    a.innerHTML='<span class="fp-book-cover"></span><span class="fp-book-info">'+
+      '<span class="fp-book-title">'+esc(item.title || '')+'</span>'+
+      '<span class="fp-book-reason">'+esc(item.reason || '先翻翻看，或许对味。')+'</span></span>';
+    var cover=a.querySelector('.fp-book-cover');
+    if(cover) cover.style.background=coverOf(id, item.cover);
+    wrap.appendChild(a);
+  });
+  fpm.appendChild(wrap);
+  fpm.scrollTop=fpm.scrollHeight;
+}
+
+// 发出一条用户消息，然后请求 /ai/chat。
+function sendAiMessage(text){
+  if(aiSending) return;
+  var t=(text !== undefined ? String(text) : fpt.value).trim();
+  if(!t) return;
+  fpw.style.display='none';
+  disableFpPrompts();
+  appendFpMessage('user', t);
+  fpt.value='';
+  aiHistory.push({role:'user', content:t});
+  if(aiHistory.length>12) aiHistory=aiHistory.slice(-12);
+  sendAiChat();
+}
+
+// 请求聊天接口：回复气泡和推荐书卡都在这里渲染。
+async function sendAiChat(){
+  aiSending=true;
+  var sendBtn=document.getElementById('fpSendBtn');
+  sendBtn.disabled=true;
+  fpt.disabled=true;
+  var loadEl=document.createElement('div');
+  loadEl.className='fp-msg ai loading';
+  loadEl.innerHTML='<div style="font-size:11px;color:var(--text3);margin-bottom:8px;">正在翻书架，也在听你说…</div><div class="dots"><span></span><span></span><span></span></div>';
   fpm.appendChild(loadEl);
-  fpm.scrollTop = fpm.scrollHeight;
+  fpm.scrollTop=fpm.scrollHeight;
 
   try {
-    var data = await ReadMindAPI.api('/ai/recommend', {
-      method: 'POST',
-      body: { prompt: prompt || '推荐一些好书' }
+    var data=await ReadMindAPI.api('/ai/chat', {
+      method:'POST',
+      body:{messages:aiHistory.slice(-12)}
     });
-    var items = data.items || [];
-    var reply;
-    if (!items.length) {
-      reply = '暂时没有合适的推荐，换个说法试试？';
-    } else {
-      reply = (data.fallback ? 'AI 暂时不可用，先按你的阅读口味推荐：\n\n' : '给你挑了这几本：\n\n') +
-        items.map(function(item){
-          return '📖 《' + item.title + '》' + (item.reason ? '—— ' + item.reason : '');
-        }).join('\n');
-    }
     loadEl.remove();
-    fpm.innerHTML += '<div class="fp-msg ai" style="white-space:pre-line">' + esc(reply) + '</div>';
+    var reply=data.reply || '';
+    var items=data.items || [];
+    if(reply) appendFpMessage('ai', reply);
+    if(items.length) appendFpBooks(items);
+    var historyContent=reply;
+    if(items.length){
+      historyContent += (historyContent ? '\n' : '') + '推荐书籍：' +
+        items.map(function(item){ return item.title; }).join('、');
+    }
+    aiHistory.push({role:'assistant', content:historyContent || '我在。'});
+    if(aiHistory.length>12) aiHistory=aiHistory.slice(-12);
   } catch (error) {
     loadEl.remove();
-    fpm.innerHTML += '<div class="fp-msg ai">推荐失败：' + esc(error.message || '请稍后再试') + '</div>';
+    appendFpMessage('ai', '出了点小问题，再试一次？');
+    aiHistory.push({role:'assistant', content:'出了点小问题，再试一次？'});
+    if(aiHistory.length>12) aiHistory=aiHistory.slice(-12);
+  } finally {
+    aiSending=false;
+    sendBtn.disabled=false;
+    fpt.disabled=false;
+    fpt.focus();
+    fpm.scrollTop=fpm.scrollHeight;
   }
-  fpm.scrollTop = fpm.scrollHeight;
-  enableFpPrompts();
 }
+
+// 推荐卡点击：先关聊天全屏，再打开书籍抽屉。
+fpm.addEventListener('click', function(e){
+  var a=e.target.closest('.fp-book');
+  if(!a) return;
+  if(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  var id=a.dataset.book;
+  afp.classList.remove('open');
+  document.body.classList.remove('scroll-locked');
+  openBookWithUrl(id);
+});
+
+// 入口和发送按钮。
+document.getElementById('heroAiEntry').addEventListener('click',function(){ openAiFullpage(); });
+document.getElementById('fpClose').addEventListener('click',function(){afp.classList.remove('open'); document.body.classList.remove('scroll-locked');});
+document.querySelector('[data-tab="ai"]').addEventListener('dblclick',function(){ openAiFullpage(); });
+document.getElementById('fpSendBtn').addEventListener('click', function(){ sendAiMessage(); });
+fpt.addEventListener('keydown',function(e){ if(e.key==='Enter'&&!e.shiftKey){ e.preventDefault(); sendAiMessage(); }});
+document.getElementById('sendAiBtn').addEventListener('click',function(){
+  var t=aiTextareaEl.value.trim();
+  if(!t) return;
+  aiTextareaEl.value='';
+  openAiFullpage(t);
+});
+aiTextareaEl.addEventListener('keydown',function(e){
+  if(e.key==='Enter'&&!e.shiftKey){
+    e.preventDefault();
+    var t=aiTextareaEl.value.trim();
+    if(!t) return;
+    aiTextareaEl.value='';
+    openAiFullpage(t);
+  }
+});
+
+// AI 快捷建议点击。
+document.querySelectorAll('.fp-suggestions button').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    sendAiMessage(this.dataset.prompt || ('推荐一些' + this.textContent + '的书'));
+  });
+});
 
 // ═════ 抽屉 ═════
 var dr=document.getElementById('drawer'), dro=document.getElementById('drawerOverlay');
@@ -2513,7 +2604,26 @@ function findAnyBook(id){
   };
 }
 
-function closeDrawer(){ dr.classList.remove('open'); dro.classList.remove('open'); document.body.classList.remove('scroll-locked'); }
+function closeDrawer(){
+  dr.classList.remove('open');
+  dro.classList.remove('open');
+  document.body.classList.remove('scroll-locked');
+  // 关抽屉后把 ?book= 去掉，避免刷新又弹出来。
+  var url=new URL(window.location.href);
+  if(url.searchParams.has('book')){
+    url.searchParams.delete('book');
+    history.replaceState({}, '', url.pathname+url.search+url.hash);
+  }
+}
+
+// 打开书籍并把地址同步成可分享的 ?book=ID。
+function openBookWithUrl(id){
+  var url=new URL(window.location.href);
+  url.searchParams.set('book', id);
+  history.pushState({book:id}, '', url.pathname+url.search+url.hash);
+  openDrawer(id);
+}
+
 document.getElementById('drawerClose').addEventListener('click',closeDrawer);
 dro.addEventListener('click',closeDrawer);
 
@@ -4808,6 +4918,10 @@ async function boot() {
     renderCategory();
     renderProfile();
     renderStats();
+
+    // 分享链接 preview.html?book=18：数据加载完后直接打开对应书。
+    var wantedBook=new URLSearchParams(window.location.search).get('book');
+    if(wantedBook && findAnyBook(wantedBook)) openDrawer(wantedBook);
 
     var rowTag = document.querySelector('.row-header .row-tag');
     if (rowTag) rowTag.textContent = '根据你的阅读偏好';

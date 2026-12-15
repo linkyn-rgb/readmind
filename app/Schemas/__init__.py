@@ -12,6 +12,6 @@ from app.Schemas.review import ReviewCreate,ReviewerBrief,ReviewOut,ReviewList
 from app.Schemas.sources import Sources
 from app.Schemas.stats import DailySeconds,MonthlyStatsOut,RadarItem,UserStatsOut
 from app.Schemas.profile import UserProfileOut,UserProfileUpdate,UserPreferencesOut,UserPreferencesUpdate
-from app.Schemas.recommend import AIRecommendItem,AIRecommendOut,AIRecommendRequest
+from app.Schemas.recommend import AIRecommendItem,AIRecommendOut,AIRecommendRequest,AIChatMessage,AIChatRequest,AIChatOut
 from app.Schemas.logs import ClientLogBatch,ClientLogItem
 from app.Schemas.tags import tagsout

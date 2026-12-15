@@ -22,7 +22,14 @@ from app.models.BookEmbedding import BookEmbedding
 from app.models.Category import Category
 from app.models.Tags import Tags
 from app.Schemas.book import bookout, listbook
-from app.Schemas.recommend import AIRecommendItem, AIRecommendOut, AIRecommendRequest
+from app.Schemas.recommend import (
+    AIChatMessage,
+    AIChatOut,
+    AIChatRequest,
+    AIRecommendItem,
+    AIRecommendOut,
+    AIRecommendRequest,
+)
 from app.core.dep import get_current_user
 from app.core.redis import get_taste_tags, set_taste_tags, use_ai_quota
 from app.models.Tags import book_tags
@@ -226,6 +233,10 @@ AI_RANK_SYSTEM = (
     "你是图书推荐排序器。只能从给定候选里选书，不能编造 book_id 或书名。"
     "只输出 JSON 对象，不要输出 Markdown 或解释。"
 )
+AI_CHAT_SYSTEM = (
+    "你是 ReadMind 的荐书助手，不是通用聊天机器人。"
+    "只输出 JSON 对象，不要输出 Markdown 或解释。"
+)
 
 
 def _pool_names(db: Session) -> list[str]:
@@ -277,25 +288,16 @@ def _ai_candidate_books(db: Session, user_id: int) -> list[Book]:
     return list(db.scalars(stmt).all())
 
 
-def _extract_terms(db: Session, prompt: str) -> tuple[list[str], list[str], bool]:
-    """AI 第一趟：提取池内词、自由词和 LIKE 开关。"""
-    pool_names = _pool_names(db)
-    user_prompt = (
-        f"用户需求：{prompt}\n"
-        "可选池内词（标签/分类名，只能从下列原词中选择）：\n"
-        f"{json.dumps(pool_names, ensure_ascii=False)}\n"
-        '输出 JSON：{"pool_terms": ["..."], "free_terms": ["..."], "like_fallback": true}\n'
-        "规则：pool_terms 只能来自上面的列表；free_terms 是需要按书名/作者模糊匹配的词；"
-        "like_fallback 表示池内词全部零命中时，是否也把这些词用于书名/作者匹配。"
-    )
-    result = ai_core.chat_json(AI_EXTRACT_SYSTEM, user_prompt, temperature=0.1, max_tokens=800)
-
+def _terms_from_result(result: dict, pool_names: list[str]) -> tuple[list[str], list[str], bool]:
+    """校验模型返回的池内词/自由词，保证池内词一定来自数据库。"""
+    # 先把库里的词做成白名单，模型只能选择，不能造词。
     allowed = {name.lower(): name for name in pool_names}
     raw_pool = result.get("pool_terms", [])
     raw_free = result.get("free_terms", [])
     if not isinstance(raw_pool, list) or not isinstance(raw_free, list):
         raise ai_core.AIError("提词结果字段不是数组")
 
+    # 逐个过滤非法池内词，并去重。
     pool_terms: list[str] = []
     for raw in raw_pool:
         if not isinstance(raw, str):
@@ -304,6 +306,7 @@ def _extract_terms(db: Session, prompt: str) -> tuple[list[str], list[str], bool
         if canonical and canonical not in pool_terms:
             pool_terms.append(canonical)
 
+    # 自由词只用于书名/作者匹配，也要去重。
     free_terms: list[str] = []
     for raw in raw_free:
         if not isinstance(raw, str):
@@ -316,6 +319,21 @@ def _extract_terms(db: Session, prompt: str) -> tuple[list[str], list[str], bool
     if not pool_terms and not free_terms:
         raise ai_core.AIError("提词结果为空")
     return pool_terms, free_terms, like_fallback
+
+
+def _extract_terms(db: Session, prompt: str) -> tuple[list[str], list[str], bool]:
+    """AI 第一趟：提取池内词、自由词和 LIKE 开关。"""
+    pool_names = _pool_names(db)
+    user_prompt = (
+        f"用户需求：{prompt}\n"
+        "可选池内词（标签/分类名，只能从下列原词中选择）：\n"
+        f"{json.dumps(pool_names, ensure_ascii=False)}\n"
+        '输出 JSON：{"pool_terms": ["..."], "free_terms": ["..."], "like_fallback": true}\n'
+        "规则：pool_terms 只能来自上面的列表；free_terms 是需要按书名/作者模糊匹配的词；"
+        "like_fallback 表示池内词全部零命中时，是否也把这些词用于书名/作者匹配。"
+    )
+    result = ai_core.chat_json(AI_EXTRACT_SYSTEM, user_prompt, temperature=0.1, max_tokens=800)
+    return _terms_from_result(result, pool_names)
 
 
 def _keyword_ranking(
@@ -511,6 +529,83 @@ def _llm_rerank(
     return ordered[:5], reasons
 
 
+def _recommend_from_terms(
+    db: Session,
+    user: User,
+    prompt: str,
+    pool_terms: list[str],
+    free_terms: list[str],
+    like_fallback: bool,
+    degraded: list[str],
+) -> AIRecommendOut:
+    """用已经解析好的词走完双路召回、RRF 和推荐生成。"""
+    # 先拿候选池，排除用户借过、在书架、评过的书。
+    category_map = _category_map(db)
+    books = _ai_candidate_books(db, user.id)
+
+    # 关键词路和语义路各自召回，再融合成最终候选。
+    keyword_ids = _keyword_ranking(
+        books, pool_terms, free_terms, like_fallback, category_map
+    )
+    try:
+        semantic_ids = _semantic_ranking(db, books, prompt)
+    except ai_core.AIError as exc:
+        # 没有向量或向量服务挂了，只保留关键词路。
+        logger.warning("AI 语义路失败，只用关键词路 user_id=%s: %s", user.id, exc)
+        semantic_ids = []
+        degraded.append("embedding_failed")
+
+    rrf_ids = _rrf_rank(keyword_ids, semantic_ids)
+    # 没有任何候选时直接返回空结果，不硬凑。
+    if not rrf_ids:
+        logger.info(
+            "AI 推荐无候选 user_id=%s pool=%s free=%s",
+            user.id,
+            pool_terms,
+            free_terms,
+        )
+        return AIRecommendOut(items=[], total=0, fallback=False, degraded=degraded)
+
+    # 最后一趟让模型从 RRF 候选里选 5 本并写理由。
+    fallback = False
+    try:
+        selected_ids, reason_map = _llm_rerank(db, prompt, books, rrf_ids)
+    except ai_core.AIError as exc:
+        # 推荐生成失败时退回 RRF 顺序，不把接口打成 500。
+        logger.warning("AI 排序失败，使用 RRF 兜底 user_id=%s: %s", user.id, exc)
+        selected_ids = rrf_ids[:5]
+        reason_map = {}
+        fallback = True
+        degraded.append("ranking_failed")
+
+    # 把最终书号补成前端要的 bookout 结构。
+    item_map = _bookout_map(db, selected_ids)
+    items: list[AIRecommendItem] = []
+    for book_id in selected_ids[:5]:
+        base = item_map.get(book_id)
+        if base is None:
+            continue
+        items.append(
+            AIRecommendItem.model_validate(
+                {**base.model_dump(), "reason": reason_map.get(book_id)}
+            )
+        )
+
+    logger.info(
+        "AI 推荐完成 user_id=%s fallback=%s degraded=%s items=%s",
+        user.id,
+        fallback,
+        degraded,
+        len(items),
+    )
+    return AIRecommendOut(
+        items=items,
+        total=len(items),
+        fallback=fallback,
+        degraded=degraded,
+    )
+
+
 def _profile_fallback(db: Session, user: User, degraded: list[str]) -> AIRecommendOut:
     """AI 失败时用画像池兜底。"""
     items = _personal_items(db, user.id)[:5]
@@ -557,72 +652,166 @@ def ai_recommend(
             detail={"code": "AI_RATE_LIMITED", "message": "今日 AI 推荐次数已用完"},
         )
 
-    degraded: list[str] = []
-    category_map = _category_map(db)
     try:
         pool_terms, free_terms, like_fallback = _extract_terms(db, prompt)
     except ai_core.AIError as exc:
         logger.warning("AI 提词失败，降级画像池 user_id=%s: %s", user.id, exc)
         return _profile_fallback(db, user, ["prompt_failed"])
 
-    books = _ai_candidate_books(db, user.id)
-    keyword_ids = _keyword_ranking(
-        books, pool_terms, free_terms, like_fallback, category_map
+    return _recommend_from_terms(
+        db,
+        user,
+        prompt,
+        pool_terms,
+        free_terms,
+        like_fallback,
+        [],
     )
+
+
+def _conversation_text(messages: list[AIChatMessage]) -> str:
+    """把最近几轮消息拼成模型容易读的对话文本。"""
+    lines = []
+    for message in messages:
+        role = "用户" if message.role == "user" else "助手"
+        lines.append(f"{role}: {message.content}")
+    return "\n".join(lines)
+
+
+def _route_chat(db: Session, messages: list[AIChatMessage]):
+    """一次 LLM 调用同时做意图路由和找书词提取。"""
+    # 把最近对话、池内词和输出格式一起交给模型。
+    pool_names = _pool_names(db)
+    conversation = _conversation_text(messages)
+    user_prompt = (
+        f"最近对话：\n{conversation}\n"
+        "请判断当前这句话的意图，并只输出一个 JSON 对象。\n"
+        f"可选池内词（标签/分类名，只能从下列原词中选择）：\n"
+        f"{json.dumps(pool_names, ensure_ascii=False)}\n"
+        '输出 JSON：{"mode":"chat|recommend|clarify|off_topic","reply":"一句话回复",'
+        '"pool_terms":["..."],"free_terms":["..."],"like_fallback":true}\n'
+        "规则：\n"
+        "1. chat：寒暄、情绪、感谢、告别，或明确不想看书；reply 要像朋友接住这句话。\n"
+        "2. recommend：明确找书、选书或类似某本书；这时才提取池内词和自由词。\n"
+        "3. clarify：想找书但条件不足；reply 只反问一句，不要推荐。\n"
+        "4. off_topic：通用知识、编程、医疗、法律、金融、笑话等；reply 不要回答问题，"
+        "只简短接住并引回阅读。\n"
+        "5. 只有 recommend 才需要 pool_terms/free_terms；其余模式保持空数组。"
+    )
+    # 第一趟只决定路由；找书时顺便带出检索词。
+    result = ai_core.chat_json(AI_CHAT_SYSTEM, user_prompt, temperature=0.2, max_tokens=800)
+    mode = result.get("mode")
+    if mode not in {"chat", "recommend", "clarify", "off_topic"}:
+        raise ai_core.AIError("聊天路由结果 mode 非法")
+    reply = result.get("reply")
+    reply = reply.strip() if isinstance(reply, str) else ""
+
+    # 只有 recommend 才需要继续做检索和推荐生成。
+    if mode == "recommend":
+        pool_terms, free_terms, like_fallback = _terms_from_result(result, pool_names)
+        return mode, reply, pool_terms, free_terms, like_fallback
+    return mode, reply, [], [], False
+
+
+def _chat_without_key(db: Session, user: User, last_text: str) -> AIChatOut:
+    """没有 Key 时，不假装能聊天：闲聊直接说不可用，找书走画像池。"""
+    wants_book = any(word in last_text for word in ("书", "读", "推荐", "看"))
+    if wants_book:
+        fallback = _profile_fallback(db, user, ["ai_unavailable"])
+        return AIChatOut(
+            mode="recommend",
+            reply="AI 暂时没连上，先按你的阅读口味推荐：",
+            items=fallback.items,
+            total=fallback.total,
+            fallback=True,
+            degraded=fallback.degraded,
+        )
+    return AIChatOut(
+        mode="chat",
+        reply="AI 还没连上，过会儿再聊。也可以先告诉我你想读什么。",
+        total=0,
+    )
+
+
+@ai_router.post("/chat", response_model=AIChatOut)
+def ai_chat(
+    body: AIChatRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """多轮聊天：助手自己判断闲聊还是找书，找书时复用推荐生成。"""
+    messages = body.messages
+    # 最后一条必须是用户消息，避免模型对着助手自己的话回复。
+    if messages[-1].role != "user":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "CHAT_LAST_NOT_USER", "message": "最后一条消息必须来自用户"},
+        )
+
+    last_text = messages[-1].content.strip()
+    if not last_text:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "CHAT_EMPTY", "message": "聊天内容不能为空"},
+        )
+
+    # 没有 Key 时走确定性兜底，不调用模型。
+    if not ai_core.is_configured():
+        return _chat_without_key(db, user, last_text)
+
+    # 聊天和推荐共用每天 20 次额度，Redis 故障时放行。
     try:
-        semantic_ids = _semantic_ranking(db, books, prompt)
-    except ai_core.AIError as exc:
-        logger.warning("AI 语义路失败，只用关键词路 user_id=%s: %s", user.id, exc)
-        semantic_ids = []
-        degraded.append("embedding_failed")
-
-    rrf_ids = _rrf_rank(keyword_ids, semantic_ids)
-    if not rrf_ids:
-        logger.info(
-            "AI 推荐无候选 user_id=%s pool=%s free=%s",
-            user.id,
-            pool_terms,
-            free_terms,
-        )
-        return AIRecommendOut(
-            items=[],
-            total=0,
-            fallback=False,
-            degraded=degraded,
+        allowed, _ = use_ai_quota(user.id, settings.AI_MAX_DAILY_CALLS)
+    except RedisError:
+        logger.warning("AI 额度计数失败，fail-open:user_id=%s", user.id)
+        allowed = True
+    if not allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "AI_RATE_LIMITED", "message": "今日 AI 对话次数已用完"},
         )
 
-    fallback = False
+    # 第一趟：判断聊天意图，同时为找书准备检索词。
     try:
-        selected_ids, reason_map = _llm_rerank(db, prompt, books, rrf_ids)
+        mode, reply, pool_terms, free_terms, like_fallback = _route_chat(db, messages)
     except ai_core.AIError as exc:
-        logger.warning("AI 排序失败，使用 RRF 兜底 user_id=%s: %s", user.id, exc)
-        selected_ids = rrf_ids[:5]
-        reason_map = {}
-        fallback = True
-        degraded.append("ranking_failed")
-
-    item_map = _bookout_map(db, selected_ids)
-    items: list[AIRecommendItem] = []
-    for book_id in selected_ids[:5]:
-        base = item_map.get(book_id)
-        if base is None:
-            continue
-        items.append(
-            AIRecommendItem.model_validate(
-                {**base.model_dump(), "reason": reason_map.get(book_id)}
-            )
+        logger.warning("AI 聊天路由失败，降级画像池 user_id=%s: %s", user.id, exc)
+        fallback = _profile_fallback(db, user, ["chat_route_failed"])
+        return AIChatOut(
+            mode="recommend",
+            reply="我刚才有点没听清，先按你的阅读口味挑了几本。",
+            items=fallback.items,
+            total=fallback.total,
+            fallback=True,
+            degraded=fallback.degraded,
         )
 
-    logger.info(
-        "AI 推荐完成 user_id=%s fallback=%s degraded=%s items=%s",
-        user.id,
-        fallback,
+    # 闲聊、澄清和跑题都只回一句，不进入推荐。
+    if mode != "recommend":
+        defaults = {
+            "chat": "我在。想聊两句，还是想找本书？",
+            "clarify": "你想看什么类型的书？",
+            "off_topic": "这个我聊不深，不过可以陪你找本相关的书。",
+        }
+        return AIChatOut(mode=mode, reply=reply or defaults[mode], total=0)
+
+    # 找书：用同一套候选、召回和推荐生成逻辑。
+    conversation = _conversation_text(messages)
+    degraded: list[str] = []
+    recommendation = _recommend_from_terms(
+        db,
+        user,
+        conversation,
+        pool_terms,
+        free_terms,
+        like_fallback,
         degraded,
-        len(items),
     )
-    return AIRecommendOut(
-        items=items,
-        total=len(items),
-        fallback=fallback,
-        degraded=degraded,
+    return AIChatOut(
+        mode="recommend",
+        reply=reply or "给你挑了这几本。",
+        items=recommendation.items,
+        total=recommendation.total,
+        fallback=recommendation.fallback,
+        degraded=recommendation.degraded,
     )
