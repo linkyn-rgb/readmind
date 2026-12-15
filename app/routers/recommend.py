@@ -237,6 +237,7 @@ AI_CHAT_SYSTEM = (
     "你是 ReadMind 的荐书助手，不是通用聊天机器人。"
     "只输出 JSON 对象，不要输出 Markdown 或解释。"
 )
+CHAT_OFF_TOPIC_REPLY = "这个我聊不深，不过可以陪你找本相关的书。"
 
 
 def _pool_names(db: Session) -> list[str]:
@@ -264,7 +265,11 @@ def _book_term_names(book: Book, category_map: dict[int, Category]) -> set[str]:
     return names
 
 
-def _ai_candidate_books(db: Session, user_id: int) -> list[Book]:
+def _ai_candidate_books(
+    db: Session,
+    user_id: int,
+    exclude_ids: list[int] | None = None,
+) -> list[Book]:
     """AI 候选池：排除本人借过（含历史）、在书架、评过的书。"""
     borrowed = select(BorrowRecord.book_id).where(BorrowRecord.user_id == user_id)
     on_shelf = select(user_book.book_id).where(
@@ -272,13 +277,17 @@ def _ai_candidate_books(db: Session, user_id: int) -> list[Book]:
         user_book.in_shelf.is_(True),
     )
     reviewed = select(Review.book_id).where(Review.user_id == user_id)
+    conditions = [
+        Book.id.not_in(borrowed),
+        Book.id.not_in(on_shelf),
+        Book.id.not_in(reviewed),
+    ]
+    # 多轮聊天中，上一轮推过的书不再进入候选池。
+    if exclude_ids:
+        conditions.append(Book.id.not_in(exclude_ids))
     stmt = (
         select(Book)
-        .where(
-            Book.id.not_in(borrowed),
-            Book.id.not_in(on_shelf),
-            Book.id.not_in(reviewed),
-        )
+        .where(*conditions)
         .options(
             selectinload(Book.categories),
             selectinload(Book.tags),
@@ -537,11 +546,12 @@ def _recommend_from_terms(
     free_terms: list[str],
     like_fallback: bool,
     degraded: list[str],
+    exclude_book_ids: list[int] | None = None,
 ) -> AIRecommendOut:
     """用已经解析好的词走完双路召回、RRF 和推荐生成。"""
-    # 先拿候选池，排除用户借过、在书架、评过的书。
+    # 先拿候选池，排除用户借过、在书架、评过的书，以及本轮已推荐的书。
     category_map = _category_map(db)
-    books = _ai_candidate_books(db, user.id)
+    books = _ai_candidate_books(db, user.id, exclude_book_ids)
 
     # 关键词路和语义路各自召回，再融合成最终候选。
     keyword_ids = _keyword_ranking(
@@ -791,8 +801,10 @@ def ai_chat(
         defaults = {
             "chat": "我在。想聊两句，还是想找本书？",
             "clarify": "你想看什么类型的书？",
-            "off_topic": "这个我聊不深，不过可以陪你找本相关的书。",
         }
+        # 跑题统一由服务端固定回复，不让模型自由发挥成通用助手。
+        if mode == "off_topic":
+            return AIChatOut(mode=mode, reply=CHAT_OFF_TOPIC_REPLY, total=0)
         return AIChatOut(mode=mode, reply=reply or defaults[mode], total=0)
 
     # 找书：用同一套候选、召回和推荐生成逻辑。
@@ -806,6 +818,7 @@ def ai_chat(
         free_terms,
         like_fallback,
         degraded,
+        exclude_book_ids=body.seen_book_ids,
     )
     return AIChatOut(
         mode="recommend",

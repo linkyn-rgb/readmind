@@ -2417,6 +2417,7 @@ var afp=document.getElementById('aiFullpage'), fpw=document.getElementById('fpWe
     fpt=document.getElementById('fpTextarea'), fpm=document.getElementById('fpMessages');
 var aiTextareaEl=document.getElementById('aiTextarea');
 var aiHistory=[];   // 只活在当前页面；刷新/重登清空
+var aiSeenBookIds=[];  // 当前对话里已经推荐过的书，避免下一轮重复
 var aiSending=false;
 
 // 打开全屏 AI；可以带一句预先填好的话。
@@ -2489,13 +2490,21 @@ async function sendAiChat(){
   try {
     var data=await ReadMindAPI.api('/ai/chat', {
       method:'POST',
-      body:{messages:aiHistory.slice(-12)}
+      body:{messages:aiHistory.slice(-12), seen_book_ids:aiSeenBookIds}
     });
     loadEl.remove();
     var reply=data.reply || '';
     var items=data.items || [];
     if(reply) appendFpMessage('ai', reply);
-    if(items.length) appendFpBooks(items);
+    if(items.length) {
+      appendFpBooks(items);
+      // 记下已推荐书号；下一轮请求会排除它们。
+      items.forEach(function(item){
+        var id=Number(item.id);
+        if(id && aiSeenBookIds.indexOf(id) === -1) aiSeenBookIds.push(id);
+      });
+      if(aiSeenBookIds.length>50) aiSeenBookIds=aiSeenBookIds.slice(-50);
+    }
     var historyContent=reply;
     if(items.length){
       historyContent += (historyContent ? '\n' : '') + '推荐书籍：' +
@@ -4868,6 +4877,12 @@ function renderStats() {
 // ═════ 从后端加载页面数据 ═════
 async function boot() {
   if (!ReadMindAPI.token()) {
+    // 未登录打开分享链接时先记住目标书，登录后再回到这本书。
+    try {
+      var nextBook=new URLSearchParams(window.location.search).get('book');
+      if(nextBook) sessionStorage.setItem('readmind_next_book', nextBook);
+      else sessionStorage.removeItem('readmind_next_book');
+    } catch(e) {}
     window.location.href = 'login.html';
     return;
   }

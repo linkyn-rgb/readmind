@@ -9,7 +9,8 @@
 - 前端 AI 弹窗改为多轮对话：`aiHistory` 只在当前页面内存保留；聊天回复渲染为气泡，推荐返回带封面、书名、理由的书卡。
 - 书卡点击打开现有抽屉，并同步 `preview.html?book=ID`；刷新/分享按参数自动打开对应书。
 - 修复 AI 发送按钮把 `PointerEvent` 当消息发送的问题；AI 搜索面板的发送按钮和回车也接到全屏聊天。
-- 测试：外部回归 56 passed；真实联调 `你好` → `chat`，`推荐一本轻松的书` → `recommend` 返回 5 本并渲染 5 张书卡，点击后抽屉和 URL 都正确。
+- 测试：外部回归 57 passed；真实联调 `你好` → `chat`，`推荐一本轻松的书` → `recommend` 返回 5 本并渲染 5 张书卡，点击后抽屉和 URL 都正确。
+- 调试：`off_topic` 固定由服务端回复；多轮请求带 `seen_book_ids` 排除已推荐书；未登录打开 `?book=ID` 时通过 sessionStorage 保留目标书，登录后自动打开。
 
 ## 2026-12-15 · 第 10/11 步收尾：AI 荐书 / 月度统计 / 书架排序 / 资料接口
 
@@ -24,7 +25,7 @@
 - 前端：`main.py` 挂 `/static`，根路径跳登录；登录/注册、图书、搜索、分类、书架、借阅、阅读器、AI、资料、统计全部接真实接口；移除“新增图书”入口。
 - 前端补充接口：图书 `chapter_count`；书架 `include_trials=true` + `in_shelf`；`GET /user/reading-logs`。
 - 日志：`api.js` 收集 `console.*`、`window.error`、`unhandledrejection` 和 API 失败，批量 `POST /logs`；客户端写 `logs/client.log`，服务端写 `logs/server.log`，敏感字段脱敏，5MB 轮转；`/logs` 加每 IP 每分钟 600 条限流。
-- 测试：外部回归套件 56 passed / 0 xfailed；jsdom 页面冒烟覆盖登录、40 本馆藏、书架、借阅、分类、统计、阅读器、AI 兜底和多轮聊天。
+- 测试：外部回归套件 57 passed / 0 xfailed；jsdom 页面冒烟覆盖登录、40 本馆藏、书架、借阅、分类、统计、阅读器、AI 兜底和多轮聊天。
 - 真实 Key 联调：40 本书向量已生成；`/ai/recommend` 真实调用返回 5 本，耗时约 30 秒；`AI_TIMEOUT_SECONDS` 默认从 3 秒调到 30 秒。
 - 未做/待验收：真实 MySQL 并发压测、AI 耗时优化。
 

@@ -38,6 +38,7 @@ class AIChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     messages: list[AIChatMessage] = Field(min_length=1, max_length=12)
+    seen_book_ids: list[int] = Field(default_factory=list, max_length=50)
 
 
 class AIChatOut(BaseModel):

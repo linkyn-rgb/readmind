@@ -509,7 +509,16 @@ loginBtn.addEventListener('click', async function () {
   overlay.className = 'login-transition';
   document.body.appendChild(overlay);
   requestAnimationFrame(function () { overlay.classList.add('active'); });
-  setTimeout(function () { window.location.href = 'preview.html'; }, 700);
+  setTimeout(function () {
+    var nextBook = '';
+    try {
+      nextBook = sessionStorage.getItem('readmind_next_book') || '';
+      sessionStorage.removeItem('readmind_next_book');
+    } catch (e) {}
+    window.location.href = nextBook
+      ? 'preview.html?book=' + encodeURIComponent(nextBook)
+      : 'preview.html';
+  }, 700);
 });
 
 // 回车登录
