@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     AI_EMBEDDING_MODEL: str = "text-embedding-v4"
     AI_EMBEDDING_DIM: int = 1024
     AI_EMBEDDING_BATCH_SIZE: int = 10
-    AI_TIMEOUT_SECONDS: float = 3.0
+    AI_TIMEOUT_SECONDS: float = 30.0   # 真实 qwen3.7-plus 可能超过 3 秒，留出一次请求的余量
     AI_MAX_RETRIES: int = 0
     AI_MAX_DAILY_CALLS: int = 20
     AI_RERANK_CANDIDATES: int = 20

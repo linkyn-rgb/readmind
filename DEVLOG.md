@@ -16,7 +16,8 @@
 - 前端补充接口：图书 `chapter_count`；书架 `include_trials=true` + `in_shelf`；`GET /user/reading-logs`。
 - 日志：`api.js` 收集 `console.*`、`window.error`、`unhandledrejection` 和 API 失败，批量 `POST /logs`；客户端写 `logs/client.log`，服务端写 `logs/server.log`，敏感字段脱敏，5MB 轮转；`/logs` 加每 IP 每分钟 600 条限流。
 - 测试：外部回归套件 48 passed / 0 xfailed；jsdom 页面冒烟覆盖登录、40 本馆藏、书架、借阅、分类、统计、阅读器、AI 兜底，无控制台报错；日志接口另做 curl 和 jsdom 转发验证。
-- 未做/待验收：真实 `DASHSCOPE_API_KEY` 的联网调用、真实 MySQL 并发压测。
+- 真实 Key 联调：40 本书向量已生成；`/ai/recommend` 真实调用返回 5 本，耗时约 30 秒；`AI_TIMEOUT_SECONDS` 默认从 3 秒调到 30 秒。
+- 未做/待验收：真实 MySQL 并发压测、AI 耗时优化。
 
 ## 2026-12-13 · 第 3、5、6 步：分类与来源 / 书架 / 借阅并入
 
