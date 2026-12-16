@@ -504,10 +504,6 @@ def _llm_rerank(
                 "author": book.author,
                 "categories": [category.name for category in book.categories],
                 "tags": [tag.name for tag in book.tags],
-                "chapters": [
-                    chapter.title
-                    for chapter in sorted(book.chapters, key=lambda item: item.seq)
-                ],
             }
         )
 
