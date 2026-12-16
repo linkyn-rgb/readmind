@@ -231,7 +231,7 @@ AI_EXTRACT_SYSTEM = (
 )
 AI_RANK_SYSTEM = (
     "你是图书推荐排序器。只能从给定候选里选书，不能编造 book_id 或书名。"
-    "只输出 JSON 对象，不要输出 Markdown 或解释。"
+    "每条推荐都必须写完整理由；只输出 JSON 对象，不要输出 Markdown 或解释。"
 )
 AI_CHAT_SYSTEM = (
     "你是 ReadMind 的荐书助手，不是通用聊天机器人。"
@@ -458,6 +458,25 @@ def _bookout_map(db: Session, book_ids: list[int]) -> dict[int, bookout]:
     return result
 
 
+def _clean_reason(raw: str | None) -> str | None:
+    """把模型理由整理成不超过 30 字的完整短句；明显写到一半的直接丢弃。"""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    # 太长时优先在第 30 字内最后一个句末标点截断，不按字符硬切。
+    if len(text) > 30:
+        cut = max(text.rfind(mark, 0, 30) for mark in "。！？!?；;")
+        if cut < 0:
+            return None
+        text = text[:cut + 1]
+    # 恰好 30 字却没有句末标点，通常说明模型写到一半被截断了。
+    if len(text) >= 30 and not text.endswith(("。", "！", "？", "!", "?", "…")):
+        return None
+    return text
+
+
 def _llm_rerank(
     db: Session,
     prompt: str,
@@ -496,9 +515,10 @@ def _llm_rerank(
         f"用户需求：{prompt}\n"
         "候选书（只能从这里选，不能编造 book_id 或书名）：\n"
         f"{json.dumps(context, ensure_ascii=False)}\n"
-        '输出 JSON：{"recommendations": [{"book_id": 1, "reason": "不超过30字的理由"}]}\n'
-        "最多选 5 本，按与用户原话的语义贴合度降序；理由必须基于用户原话和候选信息，"
-        "不要编造书里没有的情节。"
+        '输出 JSON：{"recommendations": [{"book_id": 1, "reason": "一句完整、不超过30字的理由"}]}\n'
+        "最多选 5 本，尽量选满；只选真正贴合用户需求的书，按贴合度降序；确实不够相关才少选。\n"
+        "每条理由必须是一句完整短句，以句号结尾，不超过30字；从用户需求出发说明为什么适合，"
+        "不要写“标签含……”，不要照抄标签，不要编造书里没有的情节。"
     )
     result = ai_core.chat_json(AI_RANK_SYSTEM, user_prompt, temperature=0.2, max_tokens=1200)
     raw = result.get("recommendations")
@@ -518,23 +538,15 @@ def _llm_rerank(
             continue
         if book_id not in visible_set or book_id in ordered:
             continue
-        reason_raw = entry.get("reason")
-        reason = None
-        if isinstance(reason_raw, str):
-            reason = reason_raw.strip()[:30] or None
+        reason = _clean_reason(entry.get("reason"))
+        # 没有完整理由的书不放进最终结果，避免为了凑数牺牲理由质量。
+        if reason is None:
+            continue
         ordered.append(book_id)
         reasons[book_id] = reason
 
     if not ordered:
-        raise ai_core.AIError("排序结果没有合法 book_id")
-
-    # 模型给的书不足 5 本时，按 RRF 顺序补齐。
-    for book_id in rrf_ids:
-        if len(ordered) >= 5:
-            break
-        if book_id in visible_set and book_id not in ordered:
-            ordered.append(book_id)
-            reasons[book_id] = None
+        raise ai_core.AIError("排序结果没有带完整理由的推荐")
     return ordered[:5], reasons
 
 
