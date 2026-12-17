@@ -30,6 +30,7 @@ class AIChatMessage(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=2000)
+    token: str = Field(default="", max_length=128)
 
 
 class AIChatRequest(BaseModel):
@@ -50,3 +51,4 @@ class AIChatOut(BaseModel):
     total: int = 0
     fallback: bool = False
     degraded: list[str] = Field(default_factory=list)
+    history_token: str = ""

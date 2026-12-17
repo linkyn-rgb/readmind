@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 import logging
 import math
@@ -272,7 +274,7 @@ def _ai_candidate_books(
     user_id: int,
     exclude_ids: list[int] | None = None,
 ) -> list[Book]:
-    """AI 候选池：排除本人借过（含历史）、在书架、评过的书。"""
+    """AI 候选池：排除本人借过（含历史）、在书架、评过和没有正文的半本书。"""
     borrowed = select(BorrowRecord.book_id).where(BorrowRecord.user_id == user_id)
     on_shelf = select(user_book.book_id).where(
         user_book.user_id == user_id,
@@ -283,6 +285,7 @@ def _ai_candidate_books(
         Book.id.not_in(borrowed),
         Book.id.not_in(on_shelf),
         Book.id.not_in(reviewed),
+        Book.chapters.any(),
     ]
     # 多轮聊天中，上一轮推过的书不再进入候选池。
     if exclude_ids:
@@ -293,7 +296,6 @@ def _ai_candidate_books(
         .options(
             selectinload(Book.categories),
             selectinload(Book.tags),
-            selectinload(Book.chapters),
         )
     )
     return list(db.scalars(stmt).all())
@@ -630,7 +632,17 @@ def _recommend_from_terms(
 
 def _profile_fallback(db: Session, user: User, degraded: list[str]) -> AIRecommendOut:
     """AI 失败时用画像池兜底。"""
-    items = _personal_items(db, user.id)[:5]
+    items = _personal_items(db, user.id)
+    # 画像兜底也不推半本书。
+    full_ids = set(
+        db.scalars(
+            select(Book.id).where(
+                Book.id.in_([item.id for item in items]),
+                Book.chapters.any(),
+            )
+        ).all()
+    )
+    items = [item for item in items if item.id in full_ids][:5]
     ai_items = [
         AIRecommendItem.model_validate({**item.model_dump(), "reason": None})
         for item in items
@@ -737,10 +749,36 @@ def _route_chat(db: Session, messages: list[AIChatMessage]):
     return mode, reply, [], [], False
 
 
+BOOK_REQUEST_WORDS = ("书", "读", "推荐", "看")
+NEGATIVE_BOOK_PHRASES = ("不想看", "不想读", "不看书", "不读", "别推荐", "不要推荐", "不用推荐")
+
+
+def _looks_like_book_request(text: str) -> bool:
+    """没有模型时用简单规则判断用户是不是在找书；否定说法优先排除。"""
+    if any(phrase in text for phrase in NEGATIVE_BOOK_PHRASES):
+        return False
+    return any(word in text for word in BOOK_REQUEST_WORDS)
+
+
+def _assistant_history_content(out: AIChatOut) -> str:
+    """构造前端会写进历史的助手消息内容，用于签名。"""
+    content = out.reply or ""
+    if out.items:
+        content += ("\n" if content else "") + "推荐书籍：" + "、".join(
+            item.title for item in out.items
+        )
+    return content or "我在。"
+
+
+def _history_token(user_id: int, content: str) -> str:
+    """用服务端密钥给助手历史消息签名，防止客户端改写。"""
+    message = f"{user_id}:{content}".encode("utf-8")
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
 def _chat_without_key(db: Session, user: User, last_text: str) -> AIChatOut:
     """没有 Key 时，不假装能聊天：闲聊直接说不可用，找书走画像池。"""
-    wants_book = any(word in last_text for word in ("书", "读", "推荐", "看"))
-    if wants_book:
+    if _looks_like_book_request(last_text):
         fallback = _profile_fallback(db, user, ["ai_unavailable"])
         return AIChatOut(
             mode="recommend",
@@ -765,12 +803,43 @@ def ai_chat(
 ):
     """多轮聊天：助手自己判断闲聊还是找书，找书时复用推荐生成。"""
     messages = body.messages
+
+    def finish(out: AIChatOut) -> AIChatOut:
+        """给助手回复签名，供下一轮验证历史没被改写。"""
+        out.history_token = _history_token(user.id, _assistant_history_content(out))
+        return out
     # 最后一条必须是用户消息，避免模型对着助手自己的话回复。
     if messages[-1].role != "user":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "CHAT_LAST_NOT_USER", "message": "最后一条消息必须来自用户"},
         )
+
+    # 历史只由前端在当前页持有，服务端只做结构校验，不把它当安全边界。
+    for index, message in enumerate(messages):
+        expected_role = "user" if index % 2 == 0 else "assistant"
+        if message.role != expected_role:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "CHAT_HISTORY_ALTERNATION",
+                    "message": "历史消息必须按用户/助手交替",
+                },
+            )
+
+    # 助手历史必须是服务端签过的原文；用户消息本身仍是客户端输入。
+    for message in messages:
+        if message.role != "assistant":
+            continue
+        expected_token = _history_token(user.id, message.content)
+        if not message.token or not hmac.compare_digest(message.token, expected_token):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "CHAT_HISTORY_INVALID",
+                    "message": "助手历史校验失败，请刷新对话",
+                },
+            )
 
     last_text = messages[-1].content.strip()
     if not last_text:
@@ -781,7 +850,7 @@ def ai_chat(
 
     # 没有 Key 时走确定性兜底，不调用模型。
     if not ai_core.is_configured():
-        return _chat_without_key(db, user, last_text)
+        return finish(_chat_without_key(db, user, last_text))
 
     # 聊天和推荐共用每天 20 次额度，Redis 故障时放行。
     try:
@@ -800,15 +869,23 @@ def ai_chat(
         mode, reply, pool_terms, free_terms, like_fallback = _route_chat(db, messages)
     except ai_core.AIError as exc:
         logger.warning("AI 聊天路由失败，降级画像池 user_id=%s: %s", user.id, exc)
+        if not _looks_like_book_request(last_text):
+            return finish(AIChatOut(
+                mode="chat",
+                reply="我刚才没听清，再试一次？",
+                total=0,
+                fallback=True,
+                degraded=["chat_route_failed"],
+            ))
         fallback = _profile_fallback(db, user, ["chat_route_failed"])
-        return AIChatOut(
+        return finish(AIChatOut(
             mode="recommend",
             reply="我刚才有点没听清，先按你的阅读口味挑了几本。",
             items=fallback.items,
             total=fallback.total,
             fallback=True,
             degraded=fallback.degraded,
-        )
+        ))
 
     # 闲聊、澄清和跑题都只回一句，不进入推荐。
     if mode != "recommend":
@@ -818,8 +895,8 @@ def ai_chat(
         }
         # 跑题统一由服务端固定回复，不让模型自由发挥成通用助手。
         if mode == "off_topic":
-            return AIChatOut(mode=mode, reply=CHAT_OFF_TOPIC_REPLY, total=0)
-        return AIChatOut(mode=mode, reply=reply or defaults[mode], total=0)
+            return finish(AIChatOut(mode=mode, reply=CHAT_OFF_TOPIC_REPLY, total=0))
+        return finish(AIChatOut(mode=mode, reply=reply or defaults[mode], total=0))
 
     # 找书：用同一套候选、召回和推荐生成逻辑。
     conversation = _conversation_text(messages)
@@ -834,11 +911,11 @@ def ai_chat(
         degraded,
         exclude_book_ids=body.seen_book_ids,
     )
-    return AIChatOut(
+    return finish(AIChatOut(
         mode="recommend",
         reply=reply or "给你挑了这几本。",
         items=recommendation.items,
         total=recommendation.total,
         fallback=recommendation.fallback,
         degraded=recommendation.degraded,
-    )
+    ))

@@ -1486,7 +1486,7 @@
         <div class="stat approx"><div class="num" data-count="1200">0</div><div class="label">本月已推荐</div></div>
       </div>
     </div>
-    <div class="hero-ai-entry" id="heroAiEntry">
+    <div class="hero-ai-entry" id="heroAiEntry" role="button" tabindex="0" aria-label="和 AI 聊聊你想读什么">
       <span class="ai-icon">✦</span>
       <h3>不知道看什么？</h3>
       <p>跟我说说你现在的心情</p>
@@ -1516,8 +1516,8 @@
       </div>
       <div class="ai-panel" id="panelAi">
         <div class="ai-input-wrap">
-          <textarea placeholder="想聊两句，或告诉我你想读什么…" id="aiTextarea"></textarea>
-          <button class="send-ai" id="sendAiBtn" title="发送">➤</button>
+          <textarea placeholder="想聊两句，或告诉我你想读什么…" id="aiTextarea" aria-label="想聊两句，或告诉我你想读什么"></textarea>
+          <button class="send-ai" id="sendAiBtn" title="发送" aria-label="发送消息">➤</button>
         </div>
         <div class="ai-prompts">
           <span onclick="fillAi('周末下雨窝在家看的书')">周末下雨窝在家</span>
@@ -1933,8 +1933,8 @@
 </div>
 
 <!-- 全屏AI -->
-<div class="ai-fullpage" id="aiFullpage">
-  <div class="ai-fp-header"><h3>跟我说说，我帮你找</h3><button class="btn btn-outline" id="fpClose" style="width:32px;height:32px;padding:0;border-radius:50%;justify-content:center;">✕</button></div>
+<div class="ai-fullpage" id="aiFullpage" role="dialog" aria-modal="true" aria-labelledby="aiFpTitle">
+  <div class="ai-fp-header"><h3 id="aiFpTitle">跟我说说，我帮你找</h3><button class="btn btn-outline" id="fpClose" aria-label="关闭聊天" style="width:32px;height:32px;padding:0;border-radius:50%;justify-content:center;">✕</button></div>
   <div class="fp-welcome" id="fpWelcome">
     <span class="fp-icon">✦</span><h2>跟我说说你的想法</h2>
     <div class="fp-suggestions">
@@ -1942,11 +1942,11 @@
       <button data-prompt="推荐几本冷门但好看的书">冷门但好看的</button><button data-prompt="睡不着，推荐几本适合翻翻的书">睡不着翻翻</button><button data-prompt="想找类似《活着》的书">类似《活着》</button>
     </div>
   </div>
-  <div class="fp-messages" id="fpMessages"></div>
+  <div class="fp-messages" id="fpMessages" role="log" aria-live="polite" aria-relevant="additions"></div>
   <div class="ai-fp-input">
     <div class="fp-input-row">
-      <textarea placeholder="想聊两句，或告诉我你想读什么…" id="fpTextarea" rows="1"></textarea>
-      <button class="fp-send" id="fpSendBtn">➤</button>
+      <textarea placeholder="想聊两句，或告诉我你想读什么…" id="fpTextarea" rows="1" aria-label="聊天输入框"></textarea>
+      <button class="fp-send" id="fpSendBtn" aria-label="发送消息">➤</button>
     </div>
   </div>
 </div>
@@ -2434,6 +2434,8 @@ function openAiFullpage(text){
 function appendFpMessage(role, text){
   var el=document.createElement('div');
   el.className='fp-msg '+role;
+  el.setAttribute('role','article');
+  el.setAttribute('aria-label',role==='user'?'你说':'助手回复');
   el.textContent=text || '';
   fpm.appendChild(el);
   fpm.scrollTop=fpm.scrollHeight;
@@ -2510,13 +2512,19 @@ async function sendAiChat(){
       historyContent += (historyContent ? '\n' : '') + '推荐书籍：' +
         items.map(function(item){ return item.title; }).join('、');
     }
-    aiHistory.push({role:'assistant', content:historyContent || '我在。'});
+    aiHistory.push({
+      role:'assistant',
+      content:historyContent || '我在。',
+      token:data.history_token || ''
+    });
     if(aiHistory.length>12) aiHistory=aiHistory.slice(-12);
   } catch (error) {
     loadEl.remove();
     appendFpMessage('ai', '出了点小问题，再试一次？');
-    aiHistory.push({role:'assistant', content:'出了点小问题，再试一次？'});
-    if(aiHistory.length>12) aiHistory=aiHistory.slice(-12);
+    // 失败这轮不能写进历史，否则会破坏用户/助手交替和服务端历史签名。
+    if(aiHistory.length && aiHistory[aiHistory.length-1].role==='user'){
+      aiHistory=aiHistory.slice(0,-1);
+    }
   } finally {
     aiSending=false;
     sendBtn.disabled=false;
@@ -2540,6 +2548,9 @@ fpm.addEventListener('click', function(e){
 
 // 入口和发送按钮。
 document.getElementById('heroAiEntry').addEventListener('click',function(){ openAiFullpage(); });
+document.getElementById('heroAiEntry').addEventListener('keydown',function(e){
+  if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openAiFullpage(); }
+});
 document.getElementById('fpClose').addEventListener('click',function(){afp.classList.remove('open'); document.body.classList.remove('scroll-locked');});
 document.querySelector('[data-tab="ai"]').addEventListener('dblclick',function(){ openAiFullpage(); });
 document.getElementById('fpSendBtn').addEventListener('click', function(){ sendAiMessage(); });
