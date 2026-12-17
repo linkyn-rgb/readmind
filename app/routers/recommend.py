@@ -441,6 +441,7 @@ def _bookout_map(db: Session, book_ids: list[int]) -> dict[int, bookout]:
             selectinload(Book.categories),
             selectinload(Book.sources),
             selectinload(Book.tags),
+            selectinload(Book.chapters),
         )
     ).all()
     rating_rows = db.execute(
@@ -456,6 +457,7 @@ def _bookout_map(db: Session, book_ids: list[int]) -> dict[int, bookout]:
             update={
                 "status": "out" if book.id in borrowed else "ok",
                 "rating": rating_map.get(book.id),
+                "chapter_count": len(book.chapters),
             }
         )
         result[book.id] = item
