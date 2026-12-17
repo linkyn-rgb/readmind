@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 
 import httpx
@@ -10,6 +11,10 @@ import httpx
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+_client_lock = threading.Lock()
+_client: httpx.Client | None = None
+_client_timeout: float | None = None
 
 
 class AIError(RuntimeError):
@@ -32,6 +37,18 @@ def _headers() -> dict[str, str]:
     }
 
 
+def _get_client(timeout: float) -> httpx.Client:
+    """复用 Keep-Alive 连接，避免每次模型调用重新握手。"""
+    global _client, _client_timeout
+    if _client is not None and _client_timeout == timeout and not _client.is_closed:
+        return _client
+    with _client_lock:
+        if _client is None or _client_timeout != timeout or _client.is_closed:
+            _client = httpx.Client(timeout=timeout)
+            _client_timeout = timeout
+        return _client
+
+
 def _post(path: str, payload: dict) -> dict:
     """发请求；4xx 直接抛出，网络错误按配置重试。"""
     if not is_configured():
@@ -43,8 +60,8 @@ def _post(path: str, payload: dict) -> dict:
 
     for attempt in range(attempts):
         try:
-            with httpx.Client(timeout=settings.AI_TIMEOUT_SECONDS) as client:
-                response = client.post(url, json=payload, headers=_headers())
+            client = _get_client(settings.AI_TIMEOUT_SECONDS)
+            response = client.post(url, json=payload, headers=_headers())
             if response.status_code >= 400:
                 raise AIError(f"DashScope HTTP {response.status_code}: {response.text[:160]}")
             return response.json()
@@ -90,6 +107,7 @@ def chat_json(
     *,
     temperature: float = 0.2,
     max_tokens: int = 1600,
+    enable_thinking: bool = False,
 ) -> dict:
     """调用 chat 接口并返回 JSON 对象。"""
     data = _post(
@@ -102,6 +120,7 @@ def chat_json(
             ],
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "enable_thinking": enable_thinking,
         },
     )
     try:
