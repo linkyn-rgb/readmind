@@ -232,15 +232,26 @@
   .hero .stat .label { font-size:11px; color:var(--text3); }
   .hero .stat.approx .num::after { content:'+'; font-size:16px; margin-left:2px; }
   .hero-ai-entry {
-    flex-shrink:0; width:220px;
+    flex-shrink:0; width:360px;
     background:var(--surface); color:var(--text);
-    border:1px solid var(--border);
-    border-radius:var(--radius); padding:16px 18px; text-align:left;
-    cursor:pointer; transition:all var(--t);
-    user-select:none;
+    border:1px solid var(--accent);
+    border-radius:var(--radius); padding:18px 20px; text-align:left;
+    transition:all var(--t);
   }
-  .hero-ai-entry:hover { transform:translateY(-1px); border-color:var(--accent); box-shadow:var(--shadow); }
-  .hero-ai-entry:active { transform:translateY(0) scale(.98); }
+  .hero-ai-entry:focus-within { box-shadow:var(--shadow); }
+  .hero-ai-form { display:flex; gap:6px; margin-top:12px; }
+  .hero-ai-form input {
+    flex:1; min-width:0; padding:8px 10px; border:1px solid var(--border);
+    border-radius:var(--radius-sm); background:var(--bg); color:var(--text);
+    font-family:var(--font); font-size:12px; outline:none;
+  }
+  .hero-ai-form input:focus { border-color:var(--accent); }
+  .hero-ai-form button {
+    flex-shrink:0; padding:8px 12px; border:none; border-radius:var(--radius-sm);
+    background:var(--accent); color:var(--accent-text); cursor:pointer;
+    font-family:var(--font); font-size:12px; font-weight:600;
+  }
+  .hero-ai-form button:hover { filter:brightness(1.08); }
   .hero-ai-entry .ai-icon { font-size:36px; margin-bottom:6px; display:block; }
   .hero-ai-entry .ai-icon, .fp-welcome .fp-icon {
     display:inline-block;
@@ -414,6 +425,15 @@
   .row-section .row-header { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px; padding:0 4px; }
   .row-section .row-header h2 { font-size:17px; font-weight:700; letter-spacing:-.2px; }
   .row-section .row-header .row-tag { font-size:12px; color:var(--text3); }
+  .ai-today-grid, .ai-today-skeleton {
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px;
+  }
+  .ai-today-grid .fp-book { width:100%; }
+  .ai-today-skel {
+    height:74px; background:var(--surface); border:1px solid var(--border);
+    border-radius:10px; opacity:.45; animation:aiPulse 1.4s ease-in-out infinite;
+  }
+  @keyframes aiPulse { 0%,100% { opacity:.4; } 50% { opacity:.85; } }
   .scroll-row {
     display:flex; gap:12px; overflow-x:auto; padding:4px 4px 12px;
     scroll-snap-type:x mandatory; scrollbar-width:none;
@@ -1487,9 +1507,13 @@
         <div class="stat approx"><div class="num" data-count="1200">0</div><div class="label">本月已推荐</div></div>
       </div>
     </div>
-    <div class="hero-ai-entry" id="heroAiEntry" role="button" tabindex="0" aria-label="和 AI 聊聊你想读什么">
+    <div class="hero-ai-entry" id="heroAiEntry">
       <h3>想看点什么？</h3>
       <p>说说你最近的状态，我去书架上找找</p>
+      <div class="hero-ai-form">
+        <input type="text" id="heroAiInput" placeholder="比如：想读点轻松的、类似《活着》的…" aria-label="想找什么书">
+        <button type="button" id="heroAiBtn" aria-label="帮我找书">帮我找</button>
+      </div>
     </div>
     <div class="hero-meme" id="heroMeme">
       <span class="meme-label">今日热梗</span>
@@ -1528,6 +1552,16 @@
       </div>
     </div>
   </div>
+
+  <section class="row-section ai-today-section" id="aiTodaySection" hidden>
+    <div class="row-header"><h2>AI 今日推荐</h2><span class="row-tag" id="aiTodayTag">正在翻书架…</span></div>
+    <div class="ai-today-skeleton" id="aiTodaySkeleton" role="status" aria-live="polite">
+      <div class="ai-today-skel"></div>
+      <div class="ai-today-skel"></div>
+      <div class="ai-today-skel"></div>
+    </div>
+    <div class="ai-today-grid" id="aiTodayGrid" style="display:none"></div>
+  </section>
 
   <!-- 推荐行：猜你喜欢 -->
   <div class="row-section">
@@ -2459,6 +2493,90 @@ function appendFpBooks(items){
   fpm.scrollTop=fpm.scrollHeight;
 }
 
+// AI 今日推荐：首屏数据加载完后异步拉取，不阻塞 boot。
+var AI_TODAY_KEY='readmind_ai_today_v1';
+var aiTodayLoading=false;
+var aiTodayLoaded=false;
+
+function showAiTodaySkeleton(){
+  var section=document.getElementById('aiTodaySection');
+  if(!section) return;
+  section.hidden=false;
+  document.getElementById('aiTodayTag').textContent='正在翻书架…';
+  document.getElementById('aiTodaySkeleton').style.display='grid';
+  document.getElementById('aiTodayGrid').style.display='none';
+}
+
+function hideAiToday(){
+  var section=document.getElementById('aiTodaySection');
+  if(section) section.hidden=true;
+}
+
+function renderAiToday(items){
+  var section=document.getElementById('aiTodaySection');
+  var grid=document.getElementById('aiTodayGrid');
+  if(!section || !grid || !items.length){ hideAiToday(); return; }
+  grid.innerHTML='';
+  items.forEach(function(item){
+    var id=String(item.id);
+    var a=document.createElement('a');
+    a.className='fp-book';
+    a.href='preview.html?book='+encodeURIComponent(id);
+    a.dataset.book=id;
+    a.innerHTML='<span class="fp-book-cover"></span><span class="fp-book-info">'+
+      '<span class="fp-book-title">'+esc(item.title || '')+'</span>'+
+      '<span class="fp-book-reason">'+esc(item.reason || '先翻翻看，或许对味。')+'</span></span>';
+    var cover=a.querySelector('.fp-book-cover');
+    if(cover) cover.style.background=coverOf(id,item.cover);
+    grid.appendChild(a);
+  });
+  section.hidden=false;
+  document.getElementById('aiTodayTag').textContent='今天先看这几本';
+  document.getElementById('aiTodaySkeleton').style.display='none';
+  grid.style.display='grid';
+}
+
+async function loadAiToday(){
+  if(aiTodayLoading || aiTodayLoaded) return;
+  try {
+    var cached=JSON.parse(sessionStorage.getItem(AI_TODAY_KEY) || 'null');
+    if(Array.isArray(cached) && cached.length){
+      renderAiToday(cached);
+      aiTodayLoaded=true;
+      return;
+    }
+  } catch(e) {}
+  aiTodayLoading=true;
+  showAiTodaySkeleton();
+  try {
+    var data=await ReadMindAPI.api('/ai/recommend', {
+      method:'POST',
+      body:{prompt:'根据我的阅读状态，推荐几本适合现在读的书'}
+    });
+    var items=(data.items || []).map(function(item){
+      return {id:String(item.id), title:item.title || '', cover:item.cover || null, reason:item.reason || ''};
+    });
+    if(items.length){
+      renderAiToday(items);
+      try { sessionStorage.setItem(AI_TODAY_KEY, JSON.stringify(items)); } catch(e) {}
+      aiTodayLoaded=true;
+    } else {
+      hideAiToday();
+    }
+  } catch(e) {
+    hideAiToday();
+  } finally {
+    aiTodayLoading=false;
+  }
+}
+
+document.getElementById('aiTodayGrid').addEventListener('click',function(e){
+  var a=e.target.closest('.fp-book');
+  if(!a) return;
+  e.preventDefault();
+  openBookWithUrl(a.dataset.book);
+});
+
 // 发出一条用户消息，然后请求 /ai/chat。
 function sendAiMessage(text){
   if(aiSending) return;
@@ -2542,10 +2660,21 @@ fpm.addEventListener('click', function(e){
   openBookWithUrl(id);
 });
 
-// 入口和发送按钮。
-document.getElementById('heroAiEntry').addEventListener('click',function(){ openAiFullpage(); });
-document.getElementById('heroAiEntry').addEventListener('keydown',function(e){
-  if(e.key==='Enter'||e.key===' '){ e.preventDefault(); openAiFullpage(); }
+// 首屏 AI 入口：输入一句话后打开聊天；点空白处聚焦输入框。
+function openHeroAi(){
+  var input=document.getElementById('heroAiInput');
+  var t=input ? input.value.trim() : '';
+  if(input) input.value='';
+  openAiFullpage(t || undefined);
+}
+document.getElementById('heroAiBtn').addEventListener('click',openHeroAi);
+document.getElementById('heroAiInput').addEventListener('keydown',function(e){
+  if(e.key==='Enter'){ e.preventDefault(); openHeroAi(); }
+});
+document.getElementById('heroAiEntry').addEventListener('click',function(e){
+  if(e.target.closest('input,button')) return;
+  var input=document.getElementById('heroAiInput');
+  if(input) input.focus();
 });
 document.getElementById('fpClose').addEventListener('click',function(){afp.classList.remove('open'); document.body.classList.remove('scroll-locked');});
 document.querySelector('[data-tab="ai"]').addEventListener('dblclick',function(){ openAiFullpage(); });
@@ -4636,6 +4765,7 @@ async function doLogout(){
   try {
     await ReadMindAPI.logout();
   } finally {
+    try { sessionStorage.removeItem(AI_TODAY_KEY); } catch(e) {}
     window.location.href = 'login.html';
   }
 }
@@ -4937,11 +5067,17 @@ async function boot() {
     renderProfile();
     renderStats();
 
+    // 首页数据先渲染完，AI 今日推荐独立异步加载，失败不阻塞首屏。
+    loadAiToday();
+
     // 分享链接 preview.html?book=18：数据加载完后直接打开对应书。
     var wantedBook=new URLSearchParams(window.location.search).get('book');
     if(wantedBook && findAnyBook(wantedBook)) openDrawer(wantedBook);
 
-    var rowTag = document.querySelector('.row-header .row-tag');
+    var guessRow = document.getElementById('rowGuess');
+    var rowTag = guessRow && guessRow.closest('.row-section')
+      ? guessRow.closest('.row-section').querySelector('.row-tag')
+      : null;
     if (rowTag) rowTag.textContent = '根据你的阅读偏好';
 
     Promise.allSettled([

@@ -514,6 +514,7 @@ loginBtn.addEventListener('click', async function () {
     try {
       nextBook = sessionStorage.getItem('readmind_next_book') || '';
       sessionStorage.removeItem('readmind_next_book');
+      sessionStorage.removeItem('readmind_ai_today_v1');
     } catch (e) {}
     window.location.href = nextBook
       ? 'preview.html?book=' + encodeURIComponent(nextBook)
