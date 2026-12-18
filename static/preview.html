@@ -1441,7 +1441,7 @@
     <div class="ap-avatar">L</div>
     <div class="ap-info">
       <div class="ap-name">林同学</div>
-      <div class="ap-sub">读者 · 加入 <span id="apDays">510</span> 天</div>
+      <div class="ap-sub">读者</div>
     </div>
   </div>
   <div class="ap-stats">
@@ -1487,7 +1487,6 @@
       </div>
     </div>
     <div class="hero-ai-entry" id="heroAiEntry" role="button" tabindex="0" aria-label="和 AI 聊聊你想读什么">
-      <span class="ai-icon">✦</span>
       <h3>不知道看什么？</h3>
       <p>跟我说说你现在的心情</p>
     </div>
@@ -1702,7 +1701,7 @@
   <!-- ═══════════ 借阅记录 ═══════════ -->
   <section class="view" data-view="borrow">
     <div class="borrow-insight stagger" id="borrowInsight">
-      <span class="bi-icon">💡</span> <span id="borrowInsightText">你平均 <strong>3.5 天</strong>读完一本书，别人还没翻完一本，你已经换了三本了</span>
+      <span class="bi-icon">💡</span> <span id="borrowInsightText">借书不用急，先翻两页，顺眼了再继续。</span>
       <button id="refreshInsightBtn" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);background:var(--accent-bg);border:none;color:var(--accent);font-size:11px;cursor:pointer;padding:3px 10px;border-radius:10px;font-family:var(--font);transition:all var(--t);white-space:nowrap;">换一句</button>
     </div>
     <!-- 试读：24 小时限时，排最前 —— 这一页里唯一着急的东西 -->
@@ -1741,7 +1740,7 @@
         <input type="file" accept="image/*" id="avatarFileInput" style="display:none">
       </div>
       <div class="ph-name" id="phName">林同学</div>
-      <div class="ph-role">读者 · 加入 <span id="phDays">510</span> 天</div>
+      <div class="ph-role">读者</div>
       <div class="ph-bio" id="phBio">爱读科幻，也爱在深夜翻两页纸质书。</div>
       <div class="personality-badge" id="personalityBadge">🧠 深夜思想者</div>
     </div>
@@ -1936,7 +1935,7 @@
 <div class="ai-fullpage" id="aiFullpage" role="dialog" aria-modal="true" aria-labelledby="aiFpTitle">
   <div class="ai-fp-header"><h3 id="aiFpTitle">跟我说说，我帮你找</h3><button class="btn btn-outline" id="fpClose" aria-label="关闭聊天" style="width:32px;height:32px;padding:0;border-radius:50%;justify-content:center;">✕</button></div>
   <div class="fp-welcome" id="fpWelcome">
-    <span class="fp-icon">✦</span><h2>跟我说说你的想法</h2>
+    <h2>跟我说说你的想法</h2>
     <div class="fp-suggestions">
       <button data-prompt="周末下雨窝在家，有什么书推荐？">周末下雨窝在家</button><button data-prompt="地铁上能翻几页，有什么书推荐？">地铁上翻几页</button><button data-prompt="想学点编程，有什么书推荐？">想学点编程</button>
       <button data-prompt="推荐几本冷门但好看的书">冷门但好看的</button><button data-prompt="睡不着，推荐几本适合翻翻的书">睡不着翻翻</button><button data-prompt="想找类似《活着》的书">类似《活着》</button>
@@ -2259,10 +2258,6 @@ var avatarBtn = document.getElementById('avatarBtn');
 avatarBtn.addEventListener('click', function(e){
   e.stopPropagation();
   if (avatarPopover.classList.contains('open')) { closeAvatarPopover(); return; }
-  // 更新天数
-  var joinDate = new Date('2025-03-15');
-  var days = Math.floor((new Date() - joinDate) / (1000*60*60*24));
-  document.getElementById('apDays').textContent = days;
   avatarPopover.classList.add('open');
   avatarBtn.classList.add('pressed');
 });
@@ -4035,11 +4030,10 @@ function renderDiscover(){ renderShelf(); }
 
 // ═════ 借阅洞察轮换 ═════
 var borrowInsights = [
-  '你平均 <strong>3.5 天</strong>读完一本书，别人还没翻完一本，你已经换了三本了',
-  '你借的书有 <strong>六成</strong>是科幻，看来你对星空有执念',
-  '这个月你翻得最多的是 <strong>周三</strong>，周末反而没怎么看书——是在追剧吗',
-  '你读完的书中 <strong>8 本</strong>评分都在 4 分以上，你挑书很有眼光',
-  '你借了 <strong>悉达多</strong>之后 2 天就翻完了，才 160 页但你不是一般读者',
+  '借书不用急，先翻两页，顺眼了再继续。',
+  '读不下去就换一本，书架不会催你。',
+  '睡前读几页，比刷手机更容易安静下来。',
+  '想读的书先借回来，什么时候读由你决定。',
 ];
 var insightIdx = 0;
 document.getElementById('refreshInsightBtn').addEventListener('click', function(){
@@ -4261,8 +4255,6 @@ function applyUserChrome() {
   var name = currentProfile.nickname || '读者';
   var initial = name.charAt(0) || 'L';
   document.querySelectorAll('.ap-name, .side-menu .menu-header .n').forEach(function (el) { el.textContent = name; });
-  var apDays = document.getElementById('apDays');
-  if (apDays) apDays.textContent = '—';
   var avatarBtn = document.getElementById('avatarBtn');
   if (avatarBtn && !currentProfile.avatar) avatarBtn.textContent = initial;
   applyAvatar(currentProfile.avatar);
@@ -4340,7 +4332,6 @@ function renderProfile() {
   if (currentProfile) {
     document.getElementById('phName').textContent = currentProfile.nickname || '读者';
     document.getElementById('phBio').textContent = currentProfile.bio || '';
-    document.getElementById('phDays').textContent = '—';
     document.getElementById('emailVal').textContent = currentProfile.email || '—';
     document.getElementById('phoneVal').textContent = currentProfile.phone || '—';
     document.getElementById('remindVal').textContent = currentProfile.remind ? '开' : '关';
