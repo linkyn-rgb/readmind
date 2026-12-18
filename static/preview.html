@@ -232,14 +232,14 @@
   .hero .stat .label { font-size:11px; color:var(--text3); }
   .hero .stat.approx .num::after { content:'+'; font-size:16px; margin-left:2px; }
   .hero-ai-entry {
-    flex-shrink:0; width:240px;
-    background:var(--accent); color:var(--accent-text);
-    border-radius:var(--radius); padding:20px 18px; text-align:center;
+    flex-shrink:0; width:220px;
+    background:var(--surface); color:var(--text);
+    border:1px solid var(--border);
+    border-radius:var(--radius); padding:16px 18px; text-align:left;
     cursor:pointer; transition:all var(--t);
-    box-shadow:0 2px 12px rgba(184,117,79,.15);
     user-select:none;
   }
-  .hero-ai-entry:hover { transform:translateY(-2px); box-shadow:0 4px 20px rgba(184,117,79,.28); }
+  .hero-ai-entry:hover { transform:translateY(-1px); border-color:var(--accent); box-shadow:var(--shadow); }
   .hero-ai-entry:active { transform:translateY(0) scale(.98); }
   .hero-ai-entry .ai-icon { font-size:36px; margin-bottom:6px; display:block; }
   .hero-ai-entry .ai-icon, .fp-welcome .fp-icon {
@@ -252,7 +252,7 @@
     60% { transform:scale(.95) rotate(-4deg); opacity:.9; }
   }
   .hero-ai-entry h3 { font-size:15px; margin-bottom:4px; }
-  .hero-ai-entry p { font-size:12px; opacity:.85; line-height:1.5; }
+  .hero-ai-entry p { font-size:12px; color:var(--text3); opacity:1; line-height:1.5; }
 
   /* === 搜索 === */
   .search-area { display:flex; justify-content:center; margin-bottom:20px; animation: fadeInUp .5s ease .1s both; }
@@ -695,6 +695,7 @@
   /* === 页脚金句 === */
   /* 今日热梗 */
   .hero-meme {
+    display:none;
     flex-shrink:0; width:200px;
     background:var(--amber-bg); border:1px dashed var(--amber);
     border-radius:var(--radius); padding:14px 16px;
@@ -1487,8 +1488,8 @@
       </div>
     </div>
     <div class="hero-ai-entry" id="heroAiEntry" role="button" tabindex="0" aria-label="和 AI 聊聊你想读什么">
-      <h3>不知道看什么？</h3>
-      <p>跟我说说你现在的心情</p>
+      <h3>想看点什么？</h3>
+      <p>说说你最近的状态，我去书架上找找</p>
     </div>
     <div class="hero-meme" id="heroMeme">
       <span class="meme-label">今日热梗</span>
