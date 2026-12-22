@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     DASHSCOPE_API_KEY: str = ""                    # 留空时 AI 接口走规则兜底
     DASHSCOPE_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     AI_CHAT_MODEL: str = "qwen3.7-plus"
+    AI_ROUTE_MODEL: str = "qwen3.7-flash"
+    AI_RANK_MODEL: str = "qwen3.7-flash"
     AI_EMBEDDING_MODEL: str = "text-embedding-v4"
     AI_EMBEDDING_DIM: int = 1024
     AI_EMBEDDING_BATCH_SIZE: int = 10

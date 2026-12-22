@@ -236,6 +236,7 @@ AI_RANK_SYSTEM = (
     "你是图书推荐排序器。只能从给定候选里选书，不能编造 book_id 或书名。"
     "每条推荐都必须写完整理由；只输出 JSON 对象，不要输出 Markdown 或解释。"
 )
+AI_CHAT_PROMPT_VERSION = "2026-12-22.2"
 AI_CHAT_SYSTEM = (
     "你是 ReadMind 的荐书助手，不是通用聊天机器人。"
     "说话像朋友，自然、简短，不用客服腔，不自称 AI 或助手，"
@@ -525,7 +526,13 @@ def _llm_rerank(
         "少用“神作”“必读”“天花板”这类夸张营销词；"
         "不要写“标签含……”，不要照抄标签，不要编造书里没有的情节。"
     )
-    result = ai_core.chat_json(AI_RANK_SYSTEM, user_prompt, temperature=0.2, max_tokens=1200)
+    result = ai_core.chat_json(
+        AI_RANK_SYSTEM,
+        user_prompt,
+        temperature=0.2,
+        max_tokens=1200,
+        model=settings.AI_RANK_MODEL,
+    )
     raw = result.get("recommendations")
     if not isinstance(raw, list):
         raise ai_core.AIError("排序结果缺少 recommendations 数组")
@@ -729,8 +736,11 @@ def _route_chat(db: Session, messages: list[AIChatMessage]):
         '"pool_terms":["..."],"free_terms":["..."],"like_fallback":true}\n'
         "规则：\n"
         "1. chat：寒暄、情绪、感谢、告别，或明确不想看书；reply 要像朋友接住这句话。\n"
-        "2. recommend：明确找书、选书或类似某本书；这时才提取池内词和自由词。\n"
-        "3. clarify：想找书但条件不足；reply 只反问一句，不要推荐。\n"
+        "2. recommend：明确找书、选书或类似某本书；用户已经说出具体题材、类型、情绪或阅读场景"
+        "（如科幻、爱情、历史、文学经典、睡前、通勤）时，应直接 recommend，不要反复 clarify；"
+        "这时才提取池内词和自由词。\n"
+        "3. clarify：只有用户完全没给出类型、题材、情绪或阅读场景、无法检索时才用；"
+        "reply 只反问一句，不要推荐。\n"
         "4. off_topic：通用知识、编程、医疗、法律、金融、笑话等；reply 不要回答问题，"
         "只简短接住并引回阅读。\n"
         "reply 风格：口语化、自然、简短，不端着；不要客服话术，不要每轮都总结“我为你挑选”，"
@@ -738,7 +748,13 @@ def _route_chat(db: Session, messages: list[AIChatMessage]):
         "5. 只有 recommend 才需要 pool_terms/free_terms；其余模式保持空数组。"
     )
     # 第一趟只决定路由；找书时顺便带出检索词。
-    result = ai_core.chat_json(AI_CHAT_SYSTEM, user_prompt, temperature=0.2, max_tokens=800)
+    result = ai_core.chat_json(
+        AI_CHAT_SYSTEM,
+        user_prompt,
+        temperature=0.2,
+        max_tokens=800,
+        model=settings.AI_ROUTE_MODEL,
+    )
     mode = result.get("mode")
     if mode not in {"chat", "recommend", "clarify", "off_topic"}:
         raise ai_core.AIError("聊天路由结果 mode 非法")
@@ -811,13 +827,17 @@ def ai_chat(
     def finish(out: AIChatOut) -> AIChatOut:
         """给助手回复签名，供下一轮验证历史没被改写。"""
         out.history_token = _history_token(user.id, _assistant_history_content(out))
+        out.prompt_version = AI_CHAT_PROMPT_VERSION
         logger.info(
-            "AI 聊天完成 user_id=%s mode=%s fallback=%s degraded=%s items=%s duration_ms=%.1f",
+            "AI 聊天完成 user_id=%s mode=%s fallback=%s degraded=%s items=%s "
+            "prompt_version=%s route_model=%s duration_ms=%.1f",
             user.id,
             out.mode,
             out.fallback,
             out.degraded,
             out.total,
+            AI_CHAT_PROMPT_VERSION,
+            settings.AI_ROUTE_MODEL,
             (time.perf_counter() - started_at) * 1000,
         )
         return out

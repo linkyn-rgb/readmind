@@ -52,3 +52,4 @@ class AIChatOut(BaseModel):
     fallback: bool = False
     degraded: list[str] = Field(default_factory=list)
     history_token: str = ""
+    prompt_version: str = ""

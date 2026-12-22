@@ -108,12 +108,13 @@ def chat_json(
     temperature: float = 0.2,
     max_tokens: int = 1600,
     enable_thinking: bool = False,
+    model: str | None = None,
 ) -> dict:
     """调用 chat 接口并返回 JSON 对象。"""
     data = _post(
         "/chat/completions",
         {
-            "model": settings.AI_CHAT_MODEL,
+            "model": model or settings.AI_CHAT_MODEL,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
