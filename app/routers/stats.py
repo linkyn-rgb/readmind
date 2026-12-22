@@ -31,21 +31,27 @@ router = APIRouter()
 @router.get("/reading-logs", response_model=list[readinglogs_out])
 def user_reading_logs(
     year: int | None = Query(default=None, ge=2000, le=2100),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """返回本人的阅读流水，可按年份过滤。"""
+    """返回本人的阅读流水，可按年份过滤，支持可选分页。"""
     stmt = (
         select(Readinglogs)
         .where(Readinglogs.user_id == user.id)
         .options(selectinload(Readinglogs.book))
-        .order_by(Readinglogs.started_at)
+        .order_by(Readinglogs.started_at, Readinglogs.id)
     )
     if year is not None:
         stmt = stmt.where(
             Readinglogs.started_at >= datetime(year, 1, 1),
             Readinglogs.started_at < datetime(year + 1, 1, 1),
         )
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    if offset:
+        stmt = stmt.offset(offset)
     return db.scalars(stmt).all()
 
 
