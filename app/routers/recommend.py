@@ -3,6 +3,7 @@ import hmac
 import json
 import logging
 import math
+import time
 
 from fastapi import APIRouter,Depends,HTTPException,status
 from redis.exceptions import RedisError
@@ -805,10 +806,20 @@ def ai_chat(
 ):
     """多轮聊天：助手自己判断闲聊还是找书，找书时复用推荐生成。"""
     messages = body.messages
+    started_at = time.perf_counter()
 
     def finish(out: AIChatOut) -> AIChatOut:
         """给助手回复签名，供下一轮验证历史没被改写。"""
         out.history_token = _history_token(user.id, _assistant_history_content(out))
+        logger.info(
+            "AI 聊天完成 user_id=%s mode=%s fallback=%s degraded=%s items=%s duration_ms=%.1f",
+            user.id,
+            out.mode,
+            out.fallback,
+            out.degraded,
+            out.total,
+            (time.perf_counter() - started_at) * 1000,
+        )
         return out
     # 最后一条必须是用户消息，避免模型对着助手自己的话回复。
     if messages[-1].role != "user":
