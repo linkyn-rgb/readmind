@@ -17,6 +17,19 @@ from app.core.logging import setup_server_logging
 # 服务端日志写 logs/server.log；必须在启动前挂好 handler
 setup_server_logging()
 app=FastAPI()   # 应用实例；启动命令是 uvicorn main:app --reload
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    """所有响应加基础安全头；CSP 需要配合内联脚本策略，暂不启用。"""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
 # 挂路由。注意 auth.router 挂了两次：/user 和 /auth 两套前缀都能访问登录注册，
 # 后面接前端时最好只留一套（目前前端用的是哪个就留哪个）
 app.include_router(auth.router,prefix="/user",tags=["user"])
